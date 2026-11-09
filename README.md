@@ -31,7 +31,7 @@ Then make normal requests, for example:
 
 The extension registers `julia_ask` as an active tool with persistent `promptGuidelines`. These explain **when to use Julia, how to formulate questions, and when not to trust it**. Pi can call it directly or through codemode where available. No extra skill or manually maintained `AGENTS.md` is needed.
 
-**Proactive is not mandatory.** Your main model still decides whether an explicit `julia_ask` call is useful. The separate **opt-in output judge** can automatically annotate relevant failure output; it never classifies every prompt or replaces the original tool output. For exact searches, trivial checks and arithmetic, normal tools are better.
+**Proactive is not mandatory.** Your main model still decides whether an explicit `julia_ask` call is useful. The separate **opt-in output judge** is experimental convenience triage, not part of the core decision workflow; it can annotate relevant failure output but never replaces the original tool output. It is off by default. For exact searches, local verification, trivial checks and arithmetic, normal tools are better.
 
 ## Commands and visibility
 
@@ -60,7 +60,7 @@ Enable it explicitly after loading the extension:
 
 Or launch Pi with `JULIA_OUTPUT_JUDGE=1` to enable it at every startup/reload. The default is `0` (off); only `0` and `1` are accepted. `/julia off` overrides the output preference too.
 
-When enabled, the extension observes completed, top-level **`bash` and `codemode` results**. Errors/nonzero exit codes and failure hints in the output make a result eligible. A successful log-fetch command can therefore expose a failed CI job. Ordinary success output, file reads, nested tool results and `julia_ask` calls are skipped. Codemode scripts explicitly referencing `julia_ask` are also skipped to avoid judging Julia's own answer. This is heuristic triage, not a complete failure detector: quoted examples and unusual log formats can mislead it.
+When enabled, the extension observes completed, top-level **`bash` and `codemode` results**. Errors/nonzero exit codes and failure hints in the output make a result eligible. A successful log-fetch command can therefore expose a failed CI job. Ordinary success output, file reads, nested tool results and `julia_ask` calls are skipped. Codemode scripts explicitly referencing `julia_ask` are also skipped to avoid judging Julia's own answer. This is heuristic triage, not a complete failure detector: quoted examples and unusual log formats can mislead it. Prefer explicit `julia_ask` calls when the main model has already gathered evidence; do not enable the judge merely to make action decisions automatically.
 
 1. **Clear signals use deterministic checks:** HTTP 502/503/504 and selected network errors suggest a transient service issue; HTTP 401/403 or permission errors indicate authentication/access problems; HTTP 404, missing modules and similar signals suggest configuration issues; TypeScript errors and explicit assertion errors suggest code failures.
 2. **Other eligible failures go to Julia** with concrete finite-choice categories: `transient_service`, `authentication`, `configuration`, `code_failure`, or `unknown`.
@@ -85,7 +85,7 @@ Records contain a timestamp, originating tool/call ID, policy version, decision 
 
 The newest **100 valid records** from the active branch are retained in memory; `/julia log` shows at most 10. History follows reload, resume/fork and tree navigation; malformed records are discarded. These caps do not truncate Pi's append-only session file. Persistence failures produce a bounded warning and retain the current record in memory without breaking the tool. In-flight judgments are cancelled on session replacement/navigation, and output judging can be cancelled with `/julia output off`.
 
-The journal records judgments, **not verified root causes or whether a later retry succeeded**. There is no retry executor or outcome tracker in this version.
+The journal records judgments, **not verified root causes or whether a later retry succeeded**. There is no retry executor or outcome tracker in this version. For private repositories, verification is expected to happen locally: inspect the original logs, run the smallest relevant test or check with normal Pi tools, and compare the result against the evidence before changing code or claiming a cause is verified.
 
 ## Correct Julia API
 
