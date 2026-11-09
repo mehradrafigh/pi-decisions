@@ -1,6 +1,6 @@
 {
   "name": "pi-julia",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Dependency-free, proactive local Julia decision-model extension for Pi",
