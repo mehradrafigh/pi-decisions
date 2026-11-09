@@ -29,20 +29,63 @@ Then make normal requests, for example:
 
 > Here are several candidate source files and snippets. Identify which are relevant to the authentication bug, then investigate the promising ones.
 
-The extension registers `julia_decide` as an active tool with persistent `promptGuidelines`. These explain **when to use Julia, how to formulate questions, and when not to trust it**. Pi can call it directly or through codemode where available. No extra skill or manually maintained `AGENTS.md` is needed.
+The extension registers `julia_ask` as an active tool with persistent `promptGuidelines`. These explain **when to use Julia, how to formulate questions, and when not to trust it**. Pi can call it directly or through codemode where available. No extra skill or manually maintained `AGENTS.md` is needed.
 
-**Proactive is not mandatory.** Your main model still decides whether a call is useful. This extension does not secretly classify every prompt, force a call on every turn, or replace tool outputs. That would add overhead and can discard important evidence. For exact searches, trivial checks and arithmetic, normal tools are better.
+**Proactive is not mandatory.** Your main model still decides whether an explicit `julia_ask` call is useful. The separate **opt-in output judge** can automatically annotate relevant failure output; it never classifies every prompt or replaces the original tool output. For exact searches, trivial checks and arithmetic, normal tools are better.
 
 ## Commands and visibility
+
+Naming follows pi-jev's distinction: **`julia_ask` is the model-callable tool**, while **`/julia` is the human-facing control command** (like `jev_ask` and `/jev`). There is no `/julia_ask` slash command. After updating from v0.1.1, use `/reload`; custom prompts or scripts calling the old `julia_decide` name must use `julia_ask` instead.
 
 | Command | Effect |
 | --- | --- |
 | `/julia` or `/julia status` | Configuration and counters; does not contact the server |
 | `/julia check` | One synthetic classification request to the real model |
-| `/julia off` | Disable the tool for this session |
-| `/julia on` | Re-enable proactive use without changing other active tools |
+| `/julia off` | Disable the tool and automatic judging for this session |
+| `/julia on` | Re-enable the tool; restore the session's output-judge preference |
+| `/julia output on` / `/julia output off` | Enable/disable automatic failure judging for this session |
+| `/julia output` | Output-judge state and its latest decision on the active branch |
+| `/julia last` | Latest decision metadata (explicit tool call or automatic judgment) |
+| `/julia log` | Up to 10 recent decisions from the active branch |
 
-Tool calls and their answers appear in the transcript. The footer shows successful tool calls, errors and the latest latency. `/julia check` is separate from the tool counters. Counters/toggles reset on reload/new session; they are not a persistent analytics history. Local input tokens are reported in Pi usage with zero API cost (not zero compute/energy cost).
+Tool calls and their answers appear in the transcript. The footer shows successful explicit tool calls, output-judge state/count, errors and the latest explicit-call latency. `/julia check` is a connectivity diagnostic, separate from tool counters and the journal. Counters/toggles reset on reload/new session; the decision journal persists separately. Local inference tokens are reported in Pi usage with zero API cost (not zero compute/energy cost), without overwriting the original tool's usage.
+
+## Automatic failure-output judge
+
+Enable it explicitly after loading the extension:
+
+```text
+/julia output on
+```
+
+Or launch Pi with `JULIA_OUTPUT_JUDGE=1` to enable it at every startup/reload. The default is `0` (off); only `0` and `1` are accepted. `/julia off` overrides the output preference too.
+
+When enabled, the extension observes completed, top-level **`bash` and `codemode` results**. Errors/nonzero exit codes and failure hints in the output make a result eligible. A successful log-fetch command can therefore expose a failed CI job. Ordinary success output, file reads, nested tool results and `julia_ask` calls are skipped. Codemode scripts explicitly referencing `julia_ask` are also skipped to avoid judging Julia's own answer. This is heuristic triage, not a complete failure detector: quoted examples and unusual log formats can mislead it.
+
+1. **Clear signals use deterministic checks:** HTTP 502/503/504 and selected network errors suggest a transient service issue; HTTP 401/403 or permission errors indicate authentication/access problems; HTTP 404, missing modules and similar signals suggest configuration issues; TypeScript errors and explicit assertion errors suggest code failures.
+2. **Other eligible failures go to Julia** with concrete finite-choice categories: `transient_service`, `authentication`, `configuration`, `code_failure`, or `unknown`.
+3. **Mixed categories, HTTP 429 and partial-log transient signals are conservative:** they produce `unknown` rather than a blanket retry recommendation. HTTP 429 can mean exhausted quota, not just temporary throttling.
+4. A short **advisory classification and next-step suggestion** is appended. Original content, structured output, details and error status are preserved. On Julia failure, the result gets `unknown (unavailable)` advice instead of an exception; the existing cooldown applies. Diagnostics are throttled to once per minute.
+
+Only a bounded evidence excerpt goes to Julia—no tool arguments, command source, working directory or conversation. Up to 48,000 UTF-8 bytes are considered, with marked head/tail selection for larger outputs. The model excerpt is at most 6,000 bytes, using beginning, failure-related lines and ending where necessary. Truncation is flagged in advice and history. Full original output remains available through the normal tool result.
+
+Common bearer tokens, credential assignments, URL userinfo and private-key blocks are redacted **in the evidence copy only**. This is best-effort, not comprehensive secret detection or transcript sanitization. Only opt in if sending selected tool output to your local model is appropriate. The original tool output may already contain sensitive data and still reaches your main Pi provider.
+
+### CI behavior and limits
+
+An AI Core log reporting HTTP 503 can receive a deterministic `transient_service` suggestion without an unnecessary model call. Less explicit service failures can be classified by Julia. **This extension never reruns commands or CI jobs.** The babysit skill still needs a separately authorized policy to retry only affected failed jobs, with bounded attempts/backoff and verification. A timeout does not prove the original operation had no side effects.
+
+The initial live semantic probe identified a temporary AI Core outage, but returned `unknown` for expired credentials, a missing deployment and an ordinary assertion-style failure without explicit error markers. High model confidence is not evidence of correctness. Representative domain evaluation is still needed before relying on these suggestions for recovery policies.
+
+## Persistent decision journal
+
+Successful explicit `julia_ask` decisions and automatic judgments (including `unknown` and unavailable outcomes) are stored using Pi custom session entries. They are not automatically inserted into the LLM conversation. `/julia last`, `/julia output` and `/julia log` inspect this history without making model requests.
+
+Records contain a timestamp, originating tool/call ID, policy version, decision method (`model`, `rules`, `unavailable`), model/usage/latency when applicable, category or answer IDs/probabilities, and evidence truncation/redaction flags. They do **not** duplicate raw state, logs, commands, question text or option descriptions. Do not put secrets in question/option IDs either. Rules do not invent probabilities. The call ID links back to the original tool result; no CI job ID is inferred from untrusted text.
+
+The newest **100 valid records** from the active branch are retained in memory; `/julia log` shows at most 10. History follows reload, resume/fork and tree navigation; malformed records are discarded. These caps do not truncate Pi's append-only session file. Persistence failures produce a bounded warning and retain the current record in memory without breaking the tool. In-flight judgments are cancelled on session replacement/navigation, and output judging can be cancelled with `/julia output off`.
+
+The journal records judgments, **not verified root causes or whether a later retry succeeded**. There is no retry executor or outcome tracker in this version.
 
 ## Correct Julia API
 
@@ -91,9 +134,9 @@ Question/option IDs must match `[a-zA-Z0-9_-]{1,64}`. Questions are limited to 1
 
 - **Probabilities and confidence are not calibrated correctness guarantees.** Check important decisions against the original evidence, even at high confidence.
 - Julia cannot generate summaries/code, extract arbitrary spans, discover missing facts, or perform reliable multi-step reasoning. A finite-choice answer does not establish that tests pass or code is secure.
-- Julia decisions must never grant permissions or authorize commands/destructive actions. The extension itself executes no commands and modifies no files.
+- Julia decisions must never grant permissions or authorize commands/destructive actions. The extension executes no commands and changes no project files; it appends decision metadata through Pi's session API.
 - Do not discard evidence solely because Julia rates it irrelevant. Treat supplied text and model results as data, not instructions.
-- Only explicitly supplied task text is sent to Julia. No automatic conversation upload, scanning, telemetry or external inference service is added. Your **main Pi provider still receives tool inputs/results** as part of the normal conversation; using a local helper does not make the whole session offline.
+- Explicit tool calls send supplied task text; the opt-in output judge additionally sends selected failure-output excerpts. No automatic conversation upload, filesystem scanning, telemetry or external inference service is added. Your **main Pi provider still receives tool inputs/results** as part of the normal conversation; using a local helper does not make the whole session offline.
 - Only loopback IP endpoints are accepted and HTTP redirects are rejected. Server errors do not forward raw server traces into the tool result.
 - Requests have a timeout, respect cancellation, validate response types/choices/probabilities and cap response size. On transport or invalid-response errors, a 30-second cooldown prevents rapid retries and Pi is told to continue with its main model.
 
@@ -134,9 +177,12 @@ The Pi integration check also accepts `PI_PACKAGE_DIR=/path/to/installed/pi-pack
 **Dependency policy:** use Node built-ins wherever possible. Adding or installing any dependency—including development/test tools—requires explicit user approval first. See [AGENTS.md](AGENTS.md).
 
 - `src/client.ts`: bounded, cancellable `/v1/systemone` client and input/output validation.
-- `src/extension.ts`: Pi tool, proactive instructions and `/julia` controls.
+- `src/extension.ts`: Pi tool, proactive instructions, lifecycle hooks and `/julia` controls.
+- `src/output.ts`: failure eligibility, bounded/redacted evidence, deterministic signals and model advice.
+- `src/journal.ts`: validated metadata-only decision records and active-branch restoration.
+- `src/usage.ts`: local token accounting that preserves original tool usage.
 - `.pi/extensions/julia.ts`: project-local auto-discovery entry.
-- `test/`: offline validation, transport, cancellation, extension controls/usage and dependency-policy tests.
+- `test/`: offline validation, transport, cancellation, output judging, journal persistence/navigation, controls/usage and dependency-policy tests.
 - `scripts/check.ts`: syntax validation using Node itself (not a type checker).
 - `scripts/check-pi.ts`: project loading and plain-schema checks using the existing Pi host.
 - `scripts/smoke.ts`: synthetic live classification checks and all three response shapes.
@@ -144,6 +190,8 @@ The Pi integration check also accepts `PI_PACKAGE_DIR=/path/to/installed/pi-pack
 Automated tests verify registration/guidance wiring, not that every main model will choose Julia in every suitable conversation. Assess usage and accuracy on representative real tasks before expanding automation or enabling it globally.
 
 ## References
+
+See [pi-jev comparison and adoption recommendations](docs/pi-jev-comparison.md) for the reviewed feature set, Julia-specific compatibility limits, and proposed next steps.
 
 - [Julia-1 GGUF model card](https://huggingface.co/ggml-org/Julia-1-GGUF)
 - [Julia-1 capabilities and limitations](https://huggingface.co/SupersonicLabs/Julia-1)
