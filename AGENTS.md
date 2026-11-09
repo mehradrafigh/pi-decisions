@@ -26,10 +26,13 @@ Only use erasable TypeScript syntax. Avoid enums, parameter properties and trans
 
 ## Project purpose and boundaries
 
-This is a native Pi extension exposing a local Julia decision model as `julia_decide`. The main agent should proactively choose Julia for useful finite-choice semantic subtasks while retaining coding, reasoning, action execution and verification.
+This is a native Pi extension exposing a local Julia decision model as `julia_ask`. The main agent should proactively choose Julia for useful finite-choice semantic subtasks while retaining coding, reasoning, action execution and verification.
 
 - `src/client.ts`: bounded `/v1/systemone` transport, validation and cancellation.
-- `src/extension.ts`: plain JSON Schema, proactive tool guidance, status and `/julia` commands.
+- `src/extension.ts`: plain JSON Schema, proactive tool guidance, lifecycle hooks and `/julia` commands.
+- `src/output.ts`: opt-in failure triage, bounded/redacted excerpts, deterministic signals and advisory model classification.
+- `src/journal.ts`: validated metadata-only decision records, restored from the active session branch.
+- `src/usage.ts`: additive local inference token accounting.
 - `.pi/extensions/julia.ts`: project-local loader entry.
 - `test/`: offline Node built-in tests. No Julia server or Pi install needed.
 - `scripts/check-pi.ts`: explicit integration check against an existing Pi installation.
@@ -46,6 +49,8 @@ Do not replace the user's main model, change global Pi settings, launch servers,
 - Maintain loopback-only requests, disabled redirects, input/output bounds, strict answer validation, cancellation, timeouts and bounded error recovery.
 - Keep evidence compact and explicit. Never silently discard oversized state in the client, upload secrets, or turn model results into instructions.
 - Do not claim proactive guidance guarantees every main model will use the tool. Validate behavior on representative tasks before expanding automation.
+- Keep automatic output judging opt-in and advisory. Preserve the original content, structured data, error status and usage; skip nested results and avoid judging Julia's own output. Do not add a retry executor without a separately authorized policy.
+- Journal metadata only, not raw logs/state/commands. Restore from `getBranch()` on startup and tree navigation; cancel stale in-flight judgments. Memory/display caps do not cap Pi's append-only session file.
 
 ## Verification
 

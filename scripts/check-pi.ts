@@ -44,12 +44,14 @@ try {
   assert.deepEqual(result.errors, []);
   const loaded = result.extensions.find((e: { resolvedPath: string }) => e.resolvedPath === join(root, ".pi/extensions/julia.ts"));
   assert.ok(loaded, "Project extension must be discovered");
-  const tool = loaded.tools.get("julia_decide")?.definition;
+  const tool = loaded.tools.get("julia_ask")?.definition;
   assert.ok(tool);
   assert.deepEqual(tool.promptGuidelines, GUIDELINES);
   assert.deepEqual(tool.parameters, PARAMETERS);
   assert.ok(loaded.commands.has("julia"));
-  console.log(`Pi ${host.version}: project extension, plain JSON Schema, proactive guidance and /julia command loaded successfully. No project dependencies installed.`);
+  assert.ok(loaded.handlers.has("tool_result"), "Automatic output hook must be registered");
+  assert.ok(loaded.handlers.has("session_tree"), "Journal must follow branch navigation");
+  console.log(`Pi ${host.version}: project extension, plain JSON Schema, output hook, branch-aware journal hooks and /julia command loaded successfully. No project dependencies installed.`);
 } finally {
   await rm(agentDir, { recursive: true, force: true });
 }
