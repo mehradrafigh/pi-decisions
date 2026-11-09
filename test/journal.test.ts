@@ -33,6 +33,11 @@ test("record parsing retains only bounded decision metadata and rejects malforme
     assert.equal(parseRecord(bad), undefined);
   }
   assert.equal(parseRecord(null), undefined);
+
+  const longId = "x".repeat(3000);
+  const bounded = askRecord(longId, result);
+  assert.equal(bounded.toolCallId.length, 2048);
+  assert.equal(parseRecord(bounded)?.toolCallId, bounded.toolCallId);
 });
 
 test("score and noul semantics survive restoration without arbitrary text", () => {
