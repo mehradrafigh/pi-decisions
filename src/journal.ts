@@ -4,6 +4,7 @@ import { CATEGORIES, OUTPUT_POLICY, type FailureCategory, type OutputVerdict, ty
 
 export const JOURNAL_TYPE = "pi-julia-decision";
 export const JOURNAL_CAP = 100;
+const TOOL_CALL_ID_MAX = 2048;
 export type DecisionRecord = {
   version: 1;
   id: string;
@@ -27,6 +28,11 @@ const text = (v: unknown, max: number): v is string => typeof v === "string" && 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const probability = (v: unknown): v is number => finite(v) && v <= 1;
 const identifier = (v: string) => /^[a-zA-Z0-9_-]{1,64}$/.test(v);
+function boundedToolCallId(value: string): string {
+  if (value.length <= TOOL_CALL_ID_MAX) return value;
+  const suffix = value.slice(-31);
+  return `${value.slice(0, TOOL_CALL_ID_MAX - suffix.length - 1)}…${suffix}`;
+}
 
 function parseAnswers(value: unknown): Record<string, Answer> | undefined {
   if (!object(value) || Object.keys(value).length < 1 || Object.keys(value).length > 16) return;
@@ -64,7 +70,7 @@ function parseAnswers(value: unknown): Record<string, Answer> | undefined {
 export function parseRecord(v: unknown): DecisionRecord | undefined {
   if (!object(v) || v.version !== 1 || !text(v.id, 64) || !finite(v.at) || v.at > 8.64e15) return;
   if (!["ask", "output"].includes(v.kind as string) || !["julia_ask", "bash", "codemode"].includes(v.tool as string)) return;
-  if (!text(v.toolCallId, 256) || !finite(v.elapsedMs) || !Number.isSafeInteger(v.inputTokens) || (v.inputTokens as number) < 0) return;
+  if (!text(v.toolCallId, TOOL_CALL_ID_MAX) || !finite(v.elapsedMs) || !Number.isSafeInteger(v.inputTokens) || (v.inputTokens as number) < 0) return;
   if (!["model", "rules", "unavailable"].includes(v.method as string)) return;
   if (v.model !== undefined && !text(v.model, 256)) return;
   if (v.truncated !== undefined && typeof v.truncated !== "boolean") return;
@@ -89,7 +95,7 @@ export function parseRecord(v: unknown): DecisionRecord | undefined {
 
 export function askRecord(toolCallId: string, result: DecisionResult): DecisionRecord {
   return {
-    version: 1, id: randomUUID(), at: Date.now(), kind: "ask", tool: "julia_ask", toolCallId,
+    version: 1, id: randomUUID(), at: Date.now(), kind: "ask", tool: "julia_ask", toolCallId: boundedToolCallId(toolCallId),
     policy: "ask-v1", method: "model", model: result.model, answers: result.answers,
     elapsedMs: result.elapsedMs, inputTokens: result.usage.input_tokens,
   };
@@ -97,7 +103,7 @@ export function askRecord(toolCallId: string, result: DecisionResult): DecisionR
 
 export function outputRecord(tool: "bash" | "codemode", toolCallId: string, verdict: OutputVerdict, prepared: PreparedOutput, elapsedMs: number): DecisionRecord {
   return {
-    version: 1, id: randomUUID(), at: Date.now(), kind: "output", tool, toolCallId,
+    version: 1, id: randomUUID(), at: Date.now(), kind: "output", tool, toolCallId: boundedToolCallId(toolCallId),
     policy: OUTPUT_POLICY, method: verdict.method, category: verdict.category,
     elapsedMs, inputTokens: verdict.result?.usage.input_tokens ?? 0,
     truncated: prepared.truncated, redacted: prepared.redacted,
