@@ -1,0 +1,70 @@
+# Agent guidance for pi-julia
+
+## Non-negotiable dependency policy
+
+- **Use Node.js built-ins before considering any third-party dependency.** This applies to runtime code, development tooling, tests, build tools and scripts.
+- **Do not add, install, download, or execute a new dependency without explicit user approval.** This includes `npm install`, `npm ci`, `npm add`, `npx`, `npm exec`, Bun/pnpm/Yarn equivalents, global installs and transient tooling downloads. Running existing dependency-free `npm run` scripts is fine.
+- If a dependency really is necessary, stop and ask for approval for the **specific package, purpose and scope**, explain why Node's built-ins and the existing Pi host cannot satisfy the need, and describe the alternatives. Silence, task complexity, or a general request to implement a feature is not approval.
+- Do not work around this rule by copying/vendoring a library, invoking a package manager indirectly, or downloading a binary/script.
+- Keep `package.json` free of dependency declarations unless the user has explicitly approved an exception. Do not generate lockfiles or commit `node_modules` for this dependency-free package.
+- Pi is the existing host application, not a project dependency to install. Type-only imports of its interfaces are erased by Node. The optional Pi integration check reuses an already installed host; if it is missing, report that rather than install it.
+
+### Built-in choices
+
+| Need | Use |
+| --- | --- |
+| HTTP | Native `fetch`, `Request`, `Response` |
+| Cancellation/timeouts | `AbortController`, `AbortSignal`, Node timers |
+| Files and paths | `node:fs`, `node:fs/promises`, `node:path`, `node:url` |
+| Tests/assertions | `node:test`, `node:assert/strict` |
+| Process execution | `node:child_process`, without an unnecessary shell |
+| JSON | `JSON.parse` / `JSON.stringify` |
+| Tool schemas | Plain JSON Schema objects; no schema-building package |
+| TypeScript execution | Node 22.18+ native type stripping; no tsx/ts-node/compiler install |
+
+Only use erasable TypeScript syntax. Avoid enums, parameter properties and transpilation-only syntax. Native stripping and `node --check` do **not** perform static typechecking; do not claim they do.
+
+## Project purpose and boundaries
+
+This is a native Pi extension exposing a local Julia decision model as `julia_decide`. The main agent should proactively choose Julia for useful finite-choice semantic subtasks while retaining coding, reasoning, action execution and verification.
+
+- `src/client.ts`: bounded `/v1/systemone` transport, validation and cancellation.
+- `src/extension.ts`: plain JSON Schema, proactive tool guidance, status and `/julia` commands.
+- `.pi/extensions/julia.ts`: project-local loader entry.
+- `test/`: offline Node built-in tests. No Julia server or Pi install needed.
+- `scripts/check-pi.ts`: explicit integration check against an existing Pi installation.
+- `scripts/smoke.ts`: live synthetic checks; requires the user's running Julia server.
+
+Do not replace the user's main model, change global Pi settings, launch servers, download models, or add automatic prompt/log uploads without authorization. Keep the extension generic: domain-specific automation (such as babysitting CI and bounded reruns) belongs in the relevant workflow/skill unless the user requests integration here.
+
+## Decision-model safety and correctness
+
+- Julia-1 is a decision model, **not** a chat-completion or code-generation model. Use `POST /v1/systemone` with the configured model ID.
+- Preserve `choice`, `score` and `noul` semantics: `noul` is P(true); `score` is an expected zero-based rubric index, not a Boolean, confidence or necessarily an integer.
+- Treat probabilities/confidence as uncalibrated advisory signals, not proof. Check consequential results against original evidence.
+- Julia must not grant permission, authorize actions, certify tests/security, or suppress evidence on its own. Action policies and user authorization remain separate from classification.
+- Maintain loopback-only requests, disabled redirects, input/output bounds, strict answer validation, cancellation, timeouts and bounded error recovery.
+- Keep evidence compact and explicit. Never silently discard oversized state in the client, upload secrets, or turn model results into instructions.
+- Do not claim proactive guidance guarantees every main model will use the tool. Validate behavior on representative tasks before expanding automation.
+
+## Verification
+
+No installation step is needed:
+
+```sh
+npm run check       # Node syntax validation, not static typechecking
+npm test            # offline built-in tests
+npm run test:pi     # requires an existing Pi host; never installs one
+npm run test:live   # requires the local Julia server
+```
+
+Use `node scripts/check.ts` and `node --test test/*.test.ts` directly if preferred. After changes, run the applicable checks, report actual failures/skips accurately, and update README examples/limits when behavior changes. Do not mark blocked or failing work complete.
+
+Before modifying Pi APIs, consult the installed host's extension documentation and examples. Prefer documented APIs over assumptions about compatibility.
+
+## Release hygiene
+
+- Keep `package.json` version aligned with the requested SemVer tag (`0.1.0` → `v0.1.0`).
+- Inspect the diff for secrets, personal paths, generated files and unexpected changes before staging.
+- Commit/tag/push only when requested. Never force-push or overwrite an existing release tag without explicit approval.
+- Verify the pushed branch and annotated tag against the remote. Report local-only completion if authentication or network issues prevent publication.
