@@ -13,6 +13,8 @@ test("registers a direct tool with proactive guidance and an opt-in output hook,
   assert.deepEqual(tool.promptGuidelines, GUIDELINES);
   assert.match(tool.promptGuidelines.join("\n"), /Proactively use julia_ask without asking/);
   assert.match(tool.promptGuidelines.join("\n"), /not a general-purpose subagent/);
+  assert.match(tool.promptGuidelines.join("\n"), /before any external or consequential action/);
+  assert.match(tool.promptGuidelines.join("\n"), /decision checkpoint, not authorization/);
   assert.equal(tool.defaultActive, undefined);
   assert.equal(tool.exposure, undefined); // Pi defaults to direct and active.
   assert.deepEqual([...h.handlers.keys()], ["session_start", "session_tree", "session_shutdown", "tool_result"]);
