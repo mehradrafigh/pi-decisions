@@ -1,0 +1,25 @@
+{
+  "name": "pi-julia",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dependency-free, proactive local Julia decision-model extension for Pi",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mehradrafigh/pi-julia.git"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "pi": {
+    "extensions": [
+      "./src/extension.ts"
+    ]
+  },
+  "scripts": {
+    "check": "node scripts/check.ts",
+    "test": "node --test test/*.test.ts",
+    "test:pi": "node scripts/check-pi.ts",
+    "test:live": "node scripts/smoke.ts"
+  }
+}
