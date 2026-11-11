@@ -4,7 +4,7 @@ import { constants } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GUIDELINES, PARAMETERS } from "../src/extension.ts";
+import { GUIDELINES, OUTPUT_SCHEMA, PARAMETERS } from "../src/extension.ts";
 
 // Reuse an explicitly installed Pi host. Never download or install it for tests.
 async function findPi() {
@@ -48,6 +48,8 @@ try {
   assert.ok(tool);
   assert.deepEqual(tool.promptGuidelines, GUIDELINES);
   assert.deepEqual(tool.parameters, PARAMETERS);
+  assert.deepEqual(tool.outputSchema, OUTPUT_SCHEMA);
+  assert.equal(tool.exposure, "direct");
   assert.ok(loaded.commands.has("julia"));
   assert.ok(loaded.handlers.has("tool_result"), "Automatic output hook must be registered");
   assert.ok(loaded.handlers.has("session_tree"), "Journal must follow branch navigation");

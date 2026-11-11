@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GUIDELINES, SMOKE_INPUT } from "../src/extension.ts";
+import { GUIDELINES, OUTPUT_SCHEMA, SMOKE_INPUT, prepareInput } from "../src/extension.ts";
 import { harness } from "./helpers.ts";
 
 test("registers a direct tool with proactive guidance and an opt-in output hook, without model switching", () => {
@@ -16,8 +16,19 @@ test("registers a direct tool with proactive guidance and an opt-in output hook,
   assert.match(tool.promptGuidelines.join("\n"), /before any external or consequential action/);
   assert.match(tool.promptGuidelines.join("\n"), /decision checkpoint, not authorization/);
   assert.equal(tool.defaultActive, undefined);
-  assert.equal(tool.exposure, undefined); // Pi defaults to direct and active.
+  assert.equal(tool.exposure, "direct");
+  assert.deepEqual(tool.outputSchema, OUTPUT_SCHEMA);
+  assert.equal(tool.annotations.idempotentHint, true);
+  assert.match(tool.promptGuidelines.join("\n"), /tools\.julia_ask inside a codemode script/);
   assert.deepEqual([...h.handlers.keys()], ["session_start", "session_tree", "session_shutdown", "tool_result"]);
+});
+
+test("normalizes JSON object state for codemode-friendly calls", () => {
+  const questions = SMOKE_INPUT.questions;
+  assert.deepEqual(prepareInput({ state: { issue: 42, labels: ["bug", "unknown"] }, questions }), {
+    state: '{"issue":42,"labels":["bug","unknown"]}', questions,
+  });
+  assert.equal(prepareInput(SMOKE_INPUT), SMOKE_INPUT);
 });
 
 test("on/off preserves unrelated tools and guards programmatic calls; status is honest before use", async () => {
@@ -46,6 +57,7 @@ test("returns visible tool data, raw details and zero-cost local usage; exposes 
     const h = harness();
     const result = await h.tools.get("julia_ask").execute("id", SMOKE_INPUT, undefined, undefined, h.ctx);
     assert.equal(result.details.answers.team.choice, "billing");
+    assert.deepEqual(result.structuredContent, result.details);
     assert.match(result.content[0].text, /Advisory model decisions/);
     assert.equal(result.usage.totalTokens, 24);
     assert.equal(result.usage.cost.total, 0);

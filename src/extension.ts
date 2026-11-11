@@ -46,7 +46,13 @@ const question = {
 export const PARAMETERS = {
   type: "object", required: ["state", "questions"], additionalProperties: false,
   properties: {
-    state: { type: "string", minLength: 1, maxLength: LIMITS.stateBytes, description: "Compact self-contained evidence text; inline JSON is fine. Not a filename. No secrets." },
+    state: {
+      anyOf: [
+        { type: "string", minLength: 1, maxLength: LIMITS.stateBytes },
+        { type: "object" },
+      ],
+      description: "Compact self-contained evidence as text or a JSON object. Not a filename. No secrets. Object state is serialized before the bounded local request.",
+    },
     questions: {
       type: "object", minProperties: 1, maxProperties: LIMITS.questions,
       patternProperties: { [idPattern]: question }, additionalProperties: false,
@@ -54,8 +60,53 @@ export const PARAMETERS = {
   },
 };
 
+const probabilities = { type: "object", additionalProperties: { type: "number", minimum: 0, maximum: 1 } };
+const confidence = { type: "number", minimum: 0, maximum: 1 };
+export const OUTPUT_SCHEMA = {
+  type: "object", additionalProperties: false,
+  required: ["model", "answers", "usage", "elapsedMs"],
+  properties: {
+    model: { type: "string" },
+    answers: {
+      type: "object", additionalProperties: {
+        anyOf: [
+          {
+            type: "object", additionalProperties: false,
+            required: ["type", "choice", "probabilities"],
+            properties: { type: { const: "choice", type: "string" }, choice: { type: "string" }, probabilities, confidence },
+          },
+          {
+            type: "object", additionalProperties: false,
+            required: ["type", "score", "probabilities"],
+            properties: { type: { const: "score", type: "string" }, score: { type: "number" }, probabilities, confidence },
+          },
+          {
+            type: "object", additionalProperties: false,
+            required: ["type", "noul"],
+            properties: { type: { const: "noul", type: "string" }, noul: { type: "number", minimum: 0, maximum: 1 } },
+          },
+        ],
+      },
+    },
+    usage: {
+      type: "object", additionalProperties: false,
+      required: ["input_tokens", "output_tokens"],
+      properties: { input_tokens: { type: "integer", minimum: 0 }, output_tokens: { const: 0, type: "integer" } },
+    },
+    elapsedMs: { type: "integer", minimum: 0 },
+  },
+};
+
+export function prepareInput(value: unknown): DecisionInput {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return value as DecisionInput;
+  const input = value as { state?: unknown; questions?: unknown };
+  if (typeof input.state === "string" || input.state === null || typeof input.state !== "object" || Array.isArray(input.state)) return value as DecisionInput;
+  return { ...input, state: JSON.stringify(input.state) } as DecisionInput;
+}
+
 export const GUIDELINES = [
   "Proactively use julia_ask without asking the user when a useful subtask is a bounded semantic decision grounded in supplied evidence: classify logs/issues, choose among candidate files or routes, label text, assess relevance, or score candidates against an explicit rubric. Prefer Julia for repeated classification/filtering work; batch independent questions sharing the same state.",
+  "When codemode is available, prefer using tools.julia_ask inside a codemode script for repeated item classification: gather evidence with other tools, run one Julia call per independent item with Promise.allSettled, and return only compact IDs, labels, scores, or errors. For several questions about the same evidence, use one julia_ask call with multiple questions instead. Codemode receives julia_ask results as structured objects, so do not JSON.parse them.",
   "julia_ask is a local, read-only decision model, not a general-purpose subagent. It selects from options you supply; it cannot read files, search, execute tools, extract arbitrary text, write summaries/code, or provide missing facts. Gather the evidence with normal tools first. Keep architecture, multi-step reasoning, coding, and final verification with the main model.",
   "For julia_ask, supply a compact self-contained state and short, distinct candidate descriptions; include explicit positive and negative evidence plus an unknown/insufficient-evidence choice where appropriate. Questions in one call are independent, not sequential reasoning steps. For ranking, compare returned scores but remember separate questions are not a shared probability distribution.",
   "Use julia_ask primarily to classify or rank evidence, not to choose consequential actions. After gathering evidence and before any external or consequential action—rerunning CI, commenting, approving, merging, deploying or invoking a production API—use Julia for a bounded safety/risk classification when useful. This is a decision checkpoint, not authorization: keep retry, ignore, authorization, code changes and execution with the main model and a separately verified local policy. If an action question is useful, prefer safe_with_caveats, unsafe, inspect_evidence, run_local_test, human_review or unknown over unconditional retry/ignore choices.",
@@ -171,11 +222,14 @@ export default function juliaExtension(pi: ExtensionAPI) {
 
   pi.registerTool({
     name: "julia_ask", label: "Julia Ask",
-    description: `Run fast local Julia decisions on provided evidence: semantic classification, finite-choice routing, relevance filtering and rubric scoring. Proactively use for suitable subtasks. No file/tool access or text generation. state is text (not a file path); questions is a map of IDs to choice/score/noul questions. Limits: ${LIMITS.stateBytes} UTF-8 state bytes, ${LIMITS.questions} questions, ${LIMITS.requestBytes} total input bytes, 2–20 choice options or 2–10 score levels. Results are advisory, not verified facts.`,
-    promptSnippet: "Local finite-choice classification, routing, relevance and rubric scoring; use proactively for suitable subtasks",
+    description: `Run fast local Julia decisions on provided evidence: semantic classification, finite-choice routing, relevance filtering and rubric scoring. Proactively use for suitable subtasks, especially inside codemode pipelines that gather, classify and filter evidence. No file/tool access or text generation. state is compact text or a JSON object (not a file path); questions is a map of IDs to choice/score/noul questions. Codemode receives a structured result object. Limits: ${LIMITS.stateBytes} UTF-8 serialized state bytes, ${LIMITS.questions} questions, ${LIMITS.requestBytes} total input bytes, 2–20 choice options or 2–10 score levels. Results are advisory, not verified facts.`,
+    promptSnippet: "Local finite-choice classification, routing, relevance and rubric scoring; use proactively, especially in codemode pipelines",
     promptGuidelines: GUIDELINES,
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    exposure: "direct",
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     parameters: PARAMETERS,
+    prepareArguments: prepareInput,
+    outputSchema: OUTPUT_SCHEMA,
     async execute(id, input: DecisionInput, signal, _onUpdate, ctx) {
       if (!enabled) throw new Error("Julia is disabled for this session. Continue with the main model.");
       const combined = AbortSignal.any([sessionScope.signal, ...(signal ? [signal] : [])]);
@@ -193,6 +247,7 @@ export default function juliaExtension(pi: ExtensionAPI) {
         return {
           // Input bounds + normalized answers keep this compact; no arbitrary raw server output.
           content: [{ type: "text", text: JSON.stringify(advisory) }],
+          structuredContent: result,
           details: result,
           usage: withLocalUsage(result.usage.input_tokens),
         };
