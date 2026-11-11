@@ -29,7 +29,35 @@ Then make normal requests, for example:
 
 > Here are several candidate source files and snippets. Identify which are relevant to the authentication bug, then investigate the promising ones.
 
-The extension registers `julia_ask` as an active tool with persistent `promptGuidelines`. These explain **when to use Julia, how to formulate questions, and when not to trust it**. Pi can call it directly or through codemode where available. No extra skill or manually maintained `AGENTS.md` is needed.
+The extension registers `julia_ask` as an active tool with persistent `promptGuidelines`. These explain **when to use Julia, how to formulate questions, and when not to trust it**. Pi can call it directly or through codemode when codemode is enabled in your Pi settings. No extra skill or manually maintained `AGENTS.md` is needed.
+
+For codemode, `julia_ask` declares an `outputSchema`, so `tools.julia_ask(...)` resolves to a structured result object rather than JSON text. It also accepts compact JSON object state and serializes it before applying the same byte limits. This makes gather → classify → filter pipelines straightforward:
+
+```js
+const issues = [
+  { id: 17, title: "Login redirects forever after session expiry" },
+  { id: 18, title: "Document the local development setup" },
+];
+const settled = await Promise.allSettled(issues.map((issue) => tools.julia_ask({
+  state: issue,
+  questions: {
+    kind: {
+      type: "choice",
+      instructions: "Classify this issue.",
+      criteria: {
+        bug: "A defect in existing behavior",
+        documentation: "A documentation request",
+        unknown: "Insufficient evidence",
+      },
+    },
+  },
+})));
+return settled.map((entry, index) => entry.status === "fulfilled"
+  ? { id: issues[index].id, kind: entry.value.answers.kind.choice }
+  : { id: issues[index].id, error: entry.reason?.message ?? String(entry.reason) });
+```
+
+Use one parallel call per independent item, but put several questions about the same evidence in one call. Return only the compact classifications needed by the main model; the original evidence can remain inside the script/tool pipeline.
 
 **Proactive is not mandatory.** Your main model still decides whether an explicit `julia_ask` call is useful. The separate **opt-in output judge** is experimental convenience triage, not part of the core decision workflow; it can annotate relevant failure output but never replaces the original tool output. It is off by default. For exact searches, local verification, trivial checks and arithmetic, normal tools are better.
 
@@ -126,7 +154,7 @@ Example tool input:
 }
 ```
 
-The tool accepts state as text, including inline JSON—not as a filename. It has no filesystem access. Pi gathers evidence first, then sends a compact excerpt. Multiple questions in one request share the state but are answered independently; they cannot consume each other's answers.
+The tool accepts state as text or a JSON object—not as a filename. JSON objects are serialized to text before validation and transport. It has no filesystem access. Pi gathers evidence first, then sends a compact excerpt. Multiple questions in one request share the state but are answered independently; they cannot consume each other's answers.
 
 Question/option IDs must match `[a-zA-Z0-9_-]{1,64}`. Questions are limited to 1,000 characters and option descriptions to 300. Requests are capped at 16 questions, 12,000 UTF-8 state bytes and 24,000 total input bytes. Oversized input is rejected, not silently shortened by the extension. These byte budgets are not a tokenizer-based context guarantee: keep question/options short, split long evidence, and respect the server's limits. Julia's model card lists an 8,192-token native context; launching the server with `-c 32768` does not establish 32k model accuracy.
 
