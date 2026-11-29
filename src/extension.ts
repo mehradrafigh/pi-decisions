@@ -139,7 +139,7 @@ async function openSettings(
   save: (id: string, value: string) => boolean,
 ): Promise<void> {
   if (ctx.mode !== "tui") { ctx.ui.notify("The settings modal needs interactive mode; edit config.json instead.", "warning"); return; }
-  const [{ SettingsList, Input, truncateToWidth }, { getSettingsListTheme, keyHint }] = await Promise.all([
+  const [{ SettingsList, Input, truncateToWidth, visibleWidth }, { getSettingsListTheme, keyHint }] = await Promise.all([
     import("@earendil-works/pi-tui"),
     import("@earendil-works/pi-coding-agent"),
   ]);
@@ -157,7 +157,7 @@ async function openSettings(
       input.onEscape = () => { submenuInput = undefined; done(); };
       return input;
     };
-    const hint = `${theme.fg("dim", "Type to search · ")}${keyHint("tui.select.confirm", "change")} · ${keyHint("tui.select.cancel", "close")}`;
+    const hint = `${theme.fg("dim", "←/→ tabs · Type to search · ")}${keyHint("tui.select.confirm", "change")} · ${keyHint("tui.select.cancel", "close")}`;
     const items = () => {
       const config = file();
       return [
@@ -169,29 +169,62 @@ async function openSettings(
       ];
     };
     let previous: Record<string, string> = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
-    const list: InstanceType<typeof SettingsList> = new SettingsList(
-      items(),
+    const tabDefinitions = [
+      { label: "Connection", ids: ["provider", "baseUrl", "model", "timeoutMs"] },
+      { label: "Behavior", ids: ["outputJudge"] },
+    ];
+    let activeTab = 0;
+    const lists = tabDefinitions.map((tab) => new SettingsList(
+      items().filter((item) => tab.ids.includes(item.id)),
       10,
       getSettingsListTheme(),
-      (id, value) => { if (!save(id, value)) list.updateValue(id, previous[id] ?? value); else previous[id] = value; },
+      (id, value) => {
+        if (!save(id, value)) lists[activeTab].updateValue(id, previous[id] ?? value);
+        else previous[id] = value;
+      },
       () => close(),
       { enableSearch: true },
-    );
+    ));
+    const activeList = () => lists[activeTab];
+    const border = (text: string) => theme.fg("borderMuted", text);
+    const frameLine = (content: string, width: number) => {
+      const innerWidth = Math.max(0, width - 2);
+      const rendered = truncateToWidth(` ${content}`, innerWidth, "", true);
+      return `${border("│")}${rendered}${" ".repeat(Math.max(0, innerWidth - visibleWidth(rendered)))}${border("│")}`;
+    };
+    const tabLine = (width: number) => {
+      const tabs = tabDefinitions.map((tab, index) => index === activeTab
+        ? theme.fg("accent", `[ ${tab.label} ]`)
+        : theme.fg("muted", `  ${tab.label}  `)).join("");
+      return frameLine(tabs, width);
+    };
     return {
       get focused() { return focused; },
       set focused(value: boolean) { focused = value; if (submenuInput) submenuInput.focused = value; },
       render(width: number) {
-        return [
-          theme.fg("accent", "Pi Decisions"),
-          "",
-          ...list.render(width),
-          "",
-          hint,
-          theme.fg("dim", `Config: ${configPath()}`),
-        ].map((line) => truncateToWidth(line, width));
+        const innerWidth = Math.max(1, width - 2);
+        const titleText = " Pi Decisions ";
+        const title = theme.fg("accent", theme.bold(titleText));
+        const top = `${border("╭")}${truncateToWidth(title, innerWidth, "", true)}${border("─".repeat(Math.max(0, innerWidth - titleText.length)))}${border("╮")}`;
+        const bottomHelp = `${hint}  ·  ${theme.fg("dim", `Config: ${configPath()}`)}`;
+        const lines = [
+          top,
+          frameLine("", width),
+          tabLine(width),
+          frameLine("", width),
+          ...activeList().render(innerWidth).map((line) => frameLine(line, width)),
+          frameLine("", width),
+          frameLine(bottomHelp, width),
+          `${border("╰")}${border("─".repeat(innerWidth))}${border("╯")}`,
+        ];
+        return lines.map((line) => truncateToWidth(line, width, "", true));
       },
-      invalidate: () => list.invalidate(),
-      handleInput(data: string) { list.handleInput(data); tui.requestRender(); },
+      invalidate: () => lists.forEach((list) => list.invalidate()),
+      handleInput(data: string) {
+        if (data === String.fromCharCode(27) + "[D") { activeTab = Math.max(0, activeTab - 1); tui.requestRender(); return; }
+        if (data === String.fromCharCode(27) + "[C") { activeTab = Math.min(lists.length - 1, activeTab + 1); tui.requestRender(); return; }
+        activeList().handleInput(data); tui.requestRender();
+      },
     };
   }, { overlay: true, overlayOptions: { anchor: "center", width: 86, maxHeight: "85%", margin: 1 }, blocked: { kind: "question", message: "Pi Decisions settings" } });
 }

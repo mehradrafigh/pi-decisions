@@ -9,6 +9,14 @@ export const ON_OFF = ["off", "on"];
 export const TIMEOUT_VALUES = ["1000", "2000", "5000", "10000", "20000", "60000"];
 export const PROVIDER_VALUES = ["local", "openrouter"];
 
+// Switching provider in the modal must also switch to a valid endpoint. Otherwise
+// changing local -> openrouter validates the still-local HTTP URL and fails before
+// the user can select the provider.
+const PROVIDER_DEFAULTS = {
+  local: { baseUrl: "http://127.0.0.1:6656/v1", model: "Julia-1-BF16" },
+  openrouter: { baseUrl: "https://openrouter.ai/api/alpha/decisions", model: "typesafe/jev-1.14" },
+} as const;
+
 /**
  * User-scoped config, outside any package checkout. Pi reconciles git packages with
  * `git clean -fdx`, so a config inside the checkout is deleted on every update.
@@ -53,7 +61,10 @@ export function readConfigFile(path = configPath()): ConfigFile {
 
 export function applySetting(file: ConfigFile, id: string, value: string): ConfigFile {
   switch (id) {
-    case "provider": return { ...file, provider: value === "openrouter" ? "openrouter" : "local" };
+    case "provider": {
+      const provider = value === "openrouter" ? "openrouter" : "local";
+      return { ...file, provider, ...PROVIDER_DEFAULTS[provider] };
+    }
     case "baseUrl": return { ...file, baseUrl: value };
     case "model": return { ...file, model: value };
     case "timeoutMs": return Number(value) > 0 ? { ...file, timeoutMs: Number(value) } : file;

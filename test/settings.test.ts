@@ -24,6 +24,21 @@ test("applies typed settings and round-trips them through config.json", () => {
   assert.equal(saved.model, "other-model");
 });
 
+test("switching provider also selects compatible endpoint and model defaults", () => {
+  const local = applySetting(base, "provider", "openrouter");
+  assert.deepEqual(local, {
+    ...base,
+    provider: "openrouter",
+    baseUrl: "https://openrouter.ai/api/alpha/decisions",
+    model: "typesafe/jev-1.14",
+  });
+
+  const openrouter = applySetting({ ...local, apiKey: "key" }, "provider", "local");
+  assert.equal(openrouter.provider, "local");
+  assert.equal(openrouter.baseUrl, base.baseUrl);
+  assert.equal(openrouter.model, base.model);
+});
+
 test("refuses to write a config the client would reject", () => {
   const dir = mkdtempSync(join(tmpdir(), "decisions-settings-"));
   const path = join(dir, "config.json");
