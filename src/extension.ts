@@ -132,8 +132,6 @@ export function resolveOutputJudge(env: NodeJS.ProcessEnv, file: ConfigFile): st
   return env.DECISIONS_OUTPUT_JUDGE ?? (file.outputJudge === true ? "1" : "0");
 }
 
-const SETTINGS_HINT = "Type to search · enter/space to change · escape to close";
-
 /** Text settings open a submenu input; the rest cycle through fixed values. */
 async function openSettings(
   ctx: ExtensionCommandContext,
@@ -141,19 +139,25 @@ async function openSettings(
   save: (id: string, value: string) => boolean,
 ): Promise<void> {
   if (ctx.mode !== "tui") { ctx.ui.notify("The settings modal needs interactive mode; edit config.json instead.", "warning"); return; }
-  const [{ SettingsList, Input, truncateToWidth }, { getSettingsListTheme }] = await Promise.all([
+  const [{ SettingsList, Input, truncateToWidth }, { getSettingsListTheme, keyHint }] = await Promise.all([
     import("@earendil-works/pi-tui"),
     import("@earendil-works/pi-coding-agent"),
   ]);
-  const text = (key: "baseUrl" | "model") => (current: string, done: (value?: string) => void) => {
-    const input = new Input({ prompt: `${key}: ` });
-    input.focused = true;
-    input.setValue(current);
-    input.onSubmit = (value: string) => done(value.trim());
-    input.onEscape = () => done();
-    return input;
-  };
+  // keyHint() reads the same globally installed manager Pi injects here, so the parameter stays unused.
   await ctx.ui.custom<void>((tui, theme, _keybindings, close) => {
+    // Pi places the hardware cursor only for a component that reports focus, so the submenu input follows ours.
+    let focused = false;
+    let submenuInput: InstanceType<typeof Input> | undefined;
+    const text = (key: "baseUrl" | "model") => (current: string, done: (value?: string) => void) => {
+      const input = new Input({ prompt: `${key}: ` });
+      input.focused = focused;
+      submenuInput = input;
+      input.setValue(current);
+      input.onSubmit = (value: string) => { submenuInput = undefined; done(value.trim()); };
+      input.onEscape = () => { submenuInput = undefined; done(); };
+      return input;
+    };
+    const hint = `${theme.fg("dim", "Type to search · ")}${keyHint("tui.select.confirm", "change")} · ${keyHint("tui.select.cancel", "close")}`;
     const items = () => {
       const config = file();
       return [
@@ -174,20 +178,22 @@ async function openSettings(
       { enableSearch: true },
     );
     return {
+      get focused() { return focused; },
+      set focused(value: boolean) { focused = value; if (submenuInput) submenuInput.focused = value; },
       render(width: number) {
         return [
           theme.fg("accent", "Pi Decisions"),
           "",
           ...list.render(width),
           "",
-          theme.fg("dim", SETTINGS_HINT),
+          hint,
           theme.fg("dim", `Config: ${CONFIG_PATH}`),
         ].map((line) => truncateToWidth(line, width));
       },
       invalidate: () => list.invalidate(),
       handleInput(data: string) { list.handleInput(data); tui.requestRender(); },
     };
-  }, { overlay: true, overlayOptions: { anchor: "center", width: 86, maxHeight: "85%", margin: 1 } });
+  }, { overlay: true, overlayOptions: { anchor: "center", width: 86, maxHeight: "85%", margin: 1 }, blocked: { kind: "question", message: "Pi Decisions settings" } });
 }
 
 export default function decisionsExtension(pi: ExtensionAPI) {
