@@ -53,7 +53,7 @@ export const PARAMETERS = {
         { type: "string", minLength: 1, maxLength: LIMITS.stateBytes },
         { type: "object" },
       ],
-      description: "Compact self-contained evidence as text or a JSON object. Not a filename. No secrets. Object state is serialized before the bounded local request.",
+      description: "Compact self-contained evidence as text or a JSON object. Not a filename. No secrets. Object state is serialized before the bounded local request. At most 12000 UTF-8 bytes, which multibyte text reaches before 12000 characters.",
     },
     questions: {
       type: "object", minProperties: 1, maxProperties: LIMITS.questions,
@@ -137,10 +137,16 @@ export const SMOKE_INPUT: DecisionInput = {
   },
 };
 
+/** Only a real JSON boolean may switch the judge on; any other type is a config error, not "true". */
+export function resolveOutputJudge(env: NodeJS.ProcessEnv, file: ConfigFile): string {
+  if (file.outputJudge !== undefined && typeof file.outputJudge !== "boolean") throw new Error("config.json outputJudge must be a boolean");
+  return env.DECISIONS_OUTPUT_JUDGE ?? (file.outputJudge === true ? "1" : "0");
+}
+
 export default function decisionsExtension(pi: ExtensionAPI) {
   const configFile = loadConfigFile();
   const client = new DecisionClient(readConfig(process.env, configFile));
-  const initialOutput = process.env.DECISIONS_OUTPUT_JUDGE ?? (configFile.outputJudge ? "1" : "0");
+  const initialOutput = resolveOutputJudge(process.env, configFile);
   if (!["0", "1"].includes(initialOutput)) throw new Error("DECISIONS_OUTPUT_JUDGE must be 0 or 1");
   let enabled = true;
   let outputEnabled = initialOutput === "1";
@@ -225,7 +231,7 @@ export default function decisionsExtension(pi: ExtensionAPI) {
         content: [...event.content, { type: "text" as const, text: outputNotice(verdict, prepared) }],
         structuredContent: event.structuredContent,
         // Omitted details/isError retain the original tool's exact values.
-        ...(verdict.result ? { usage: withLocalUsage(verdict.result.usage.input_tokens, event.usage) } : {}),
+        ...(verdict.result ? { usage: withLocalUsage(verdict.result.usage.input_tokens + verdict.result.usage.output_tokens, event.usage) } : {}),
       };
     } catch {
       if (!signal.aborted) diagnostic(ctx, "Output judge failed; the original tool result is unchanged.");

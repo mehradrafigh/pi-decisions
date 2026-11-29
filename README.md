@@ -111,11 +111,11 @@ All extension settings are configured in `config.json`:
 | `provider` | yes | `local` or `openrouter` |
 | `baseUrl` | yes | Provider endpoint; validated for the selected provider |
 | `model` | yes | Exact model ID sent to the provider |
-| `apiKey` | OpenRouter only | OpenRouter API key |
+| `apiKey` | OpenRouter only | OpenRouter API key. A `local` config never sends it. |
 | `timeoutMs` | no | Request timeout; defaults to `10000` and must be 100–120000 |
-| `outputJudge` | no | Enables the opt-in automatic output judge at startup |
+| `outputJudge` | no | Must be a JSON boolean. `true` enables the opt-in automatic output judge at startup; any other type is a configuration error, so `"false"` cannot silently enable it. |
 
-There are no defaults for the provider, endpoint, model, or OpenRouter API key. The extension does not use environment variables to override `config.json`; configuration is intentionally explicit and local to the installed extension.
+There are no defaults for the provider, endpoint, model, or OpenRouter API key. A field present in `config.json` always wins. `readConfig` also accepts fallbacks (`DECISIONS_PROVIDER`, `DECISIONS_BASE_URL`, `OPENROUTER_BASE_URL`, `DECISIONS_MODEL`, `DECISIONS_TIMEOUT_MS`, `DECISIONS_OUTPUT_JUDGE`), which is how `scripts/smoke.ts` configures itself with no `config.json`; the extension itself loads `config.json` from its own directory and refuses to start without it.
 
 ## Basic usage
 
@@ -173,7 +173,7 @@ OpenRouter also documents a **`box`** question type. A box question asks a multi
 Limits:
 
 - 16 questions per request
-- 12,000 UTF-8 bytes of state
+- 12,000 UTF-8 bytes of state (the tool schema caps characters at 12,000, so multibyte text reaches the byte limit first)
 - 24,000 bytes for the complete request
 - 1,000 characters per question
 - 300 characters per option or rubric description
@@ -197,13 +197,13 @@ It preserves the original output, status, structured data, and error state. It n
 
 ## Decision journal
 
-Successful explicit `decide` calls and automatic judgments are stored as metadata-only Pi session entries. Journal records include model, method, probabilities, latency, and evidence redaction/truncation flags, but do not copy raw state, logs, commands, question text, or option descriptions.
+Successful explicit `decide` calls and automatic judgments are stored as metadata-only Pi session entries. Journal records include model, method, probabilities, latency, one token count (input plus output tokens of the local inference), and evidence redaction/truncation flags, but do not copy raw state, logs, commands, question text, or option descriptions.
 
 The journal follows the active session branch, retains up to 100 valid records in memory, and shows at most 10 through `/decisions log`. Journal persistence does not truncate Pi's append-only session file.
 
 ## Provider architecture
 
-`DecisionClient` uses a provider strategy interface and factory registry. Local System One and OpenRouter are separate adapters, keeping endpoint, authentication, and wire-format details out of shared validation, cancellation, timeout, cooldown, and response handling. New providers can be added by implementing `DecisionProvider` and registering its factory in `src/client.ts`.
+`DecisionClient` depends on the `DecisionProvider` interface, and `createProvider` builds the provider for the configured name. One HTTP adapter does the transport (request shape, bearer authentication, bounded response read) for every provider; what actually differs per provider — endpoint path, destination rules and required credentials — is a `ProviderSpec` in `src/client.ts` (`local`, `openrouter`). Shared validation, cancellation, timeout, cooldown and response parsing stay outside the specs. A provider whose wire format really differs needs its own `DecisionProvider` class registered in `createProvider`.
 
 ## Privacy and security
 
@@ -227,11 +227,11 @@ npm run test:pi    # Requires an existing Pi installation
 npm run test:live  # Requires a running local decision server
 ```
 
-The project uses Node built-ins, native TypeScript stripping, plain JSON Schema, and the already-installed Pi host. It does not install Pi, start servers, download models, or change global Pi settings.
+The project uses Node built-ins, native TypeScript stripping, plain JSON Schema, and the already-installed Pi host. It does not install Pi, start servers, download models, or change global Pi settings. Because no type packages are installed, an editor or LSP may report `cannot find module @earendil-works/pi-coding-agent`; that is expected here, not a regression, and `npm run check` does not typecheck.
 
 ## Contributing
 
-Keep provider-specific behavior inside provider adapters. Preserve bounded requests and responses, cancellation, strict response validation, metadata-only journaling, and advisory-only semantics. Run `npm run check` and `npm test` before submitting changes. Do not add dependencies without explicit approval.
+Keep provider-specific behavior inside the `ProviderSpec` entries in `src/client.ts`. Preserve bounded requests and responses, cancellation, strict response validation, metadata-only journaling, and advisory-only semantics. Run `npm run check` and `npm test` before submitting changes. Do not add dependencies without explicit approval.
 
 See `CONTRIBUTING.md` for the development workflow.
 

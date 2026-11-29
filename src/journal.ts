@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Answer, DecisionResult } from "./client.ts";
+import { parseAnswer, type Answer, type DecisionResult } from "./client.ts";
 import { CATEGORIES, OUTPUT_POLICY, type FailureCategory, type OutputVerdict, type PreparedOutput } from "./output.ts";
 
 export const JOURNAL_TYPE = "pi-decisions-decision";
@@ -26,42 +26,19 @@ export type DecisionRecord = {
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length > 0 && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
-const probability = (v: unknown): v is number => finite(v) && v <= 1;
-const identifier = (v: string) => /^[a-zA-Z0-9_-]{1,64}$/.test(v);
 function boundedToolCallId(value: string): string {
   if (value.length <= TOOL_CALL_ID_MAX) return value;
   const suffix = value.slice(-31);
   return `${value.slice(0, TOOL_CALL_ID_MAX - suffix.length - 1)}…${suffix}`;
 }
 
+/** Restored metadata has no question text, so answer rules come from the shared validator alone. */
 function parseAnswers(value: unknown): Record<string, Answer> | undefined {
   if (!object(value) || Object.keys(value).length < 1 || Object.keys(value).length > 16) return;
   const answers: Record<string, Answer> = Object.create(null);
   for (const [id, a] of Object.entries(value)) {
-    if (!identifier(id) || !object(a)) return;
-    if (a.type === "noul") {
-      if (!probability(a.noul)) return;
-      answers[id] = { type: "noul", noul: a.noul };
-      continue;
-    }
-    if (!["choice", "score"].includes(a.type as string) || !object(a.probabilities)) return;
-    const entries = Object.entries(a.probabilities);
-    if (entries.length < 2 || entries.length > 20 || entries.some(([k, p]) => !identifier(k) || !probability(p))) return;
-    const probabilities = Object.fromEntries(entries) as Record<string, number>;
-    if (Math.abs(Object.values(probabilities).reduce((sum, p) => sum + p, 0) - 1) > 0.01) return;
-    if (a.confidence !== undefined && !probability(a.confidence)) return;
-    const confidence = a.confidence === undefined ? {} : { confidence: a.confidence as number };
-    if (a.type === "choice") {
-      if (typeof a.choice !== "string" || !Object.hasOwn(probabilities, a.choice)) return;
-      if (probabilities[a.choice] < Math.max(...Object.values(probabilities)) - 1e-6) return;
-      answers[id] = { type: "choice", choice: a.choice, probabilities, ...confidence };
-    } else {
-      if (!finite(a.score) || a.score > entries.length - 1 || entries.length > 10) return;
-      if (!entries.every(([k]) => /^(?:0|[1-9]\d*)$/.test(k)) || !Array.from({ length: entries.length }, (_, i) => String(i)).every((k) => Object.hasOwn(probabilities, k))) return;
-      const expected = Object.entries(probabilities).reduce((sum, [k, p]) => sum + Number(k) * p, 0);
-      if (Math.abs(expected - a.score) > 0.01) return;
-      answers[id] = { type: "score", score: a.score, probabilities, ...confidence };
-    }
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(id)) return;
+    try { answers[id] = parseAnswer(a, id); } catch { return; }
   }
   return answers;
 }
@@ -105,7 +82,7 @@ export function outputRecord(tool: "bash" | "codemode", toolCallId: string, verd
   return {
     version: 1, id: randomUUID(), at: Date.now(), kind: "output", tool, toolCallId: boundedToolCallId(toolCallId),
     policy: OUTPUT_POLICY, method: verdict.method, category: verdict.category,
-    elapsedMs, inputTokens: verdict.result?.usage.input_tokens ?? 0,
+    elapsedMs, inputTokens: verdict.result ? verdict.result.usage.input_tokens + verdict.result.usage.output_tokens : 0,
     truncated: prepared.truncated, redacted: prepared.redacted,
     ...(verdict.result ? { model: verdict.result.model, answers: verdict.result.answers } : {}),
   };

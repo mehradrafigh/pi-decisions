@@ -140,6 +140,18 @@ test("automatic model requests send evidence only and add usage rather than repl
   } finally { globalThis.fetch = original; }
 });
 
+test("judge usage counts input and output tokens like the decide tool does", async () => {
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => Response.json({ ...response(), usage: { input_tokens: 35, output_tokens: 12 } });
+    const h = harness(true);
+    const patch = await h.handlers.get("tool_result")(semantic, h.ctx);
+    assert.equal(patch.usage.input, 47);
+    assert.equal(patch.usage.totalTokens, 47);
+    assert.equal(h.getBranch()[0].data.inputTokens, 47);
+  } finally { globalThis.fetch = original; }
+});
+
 test("unavailable decision model gives bounded diagnostics and unknown advice, not an exception or retry", async () => {
   const original = globalThis.fetch;
   let requests = 0;

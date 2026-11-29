@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DecisionClient, LIMITS, parseResult, readConfig as loadConfig, validateInput, type ConfigFile, type DecisionInput } from "../src/client.ts";
+import { DecisionClient, LIMITS, createProvider, parseResult, readConfig as loadConfig, validateInput, type ConfigFile, type DecisionInput } from "../src/client.ts";
 
 const input: DecisionInput = {
   state: "Build fails with MODULE_NOT_FOUND.",
@@ -21,6 +21,16 @@ const raw = {
 };
 const mockFetch = (fn: (url: string | URL | Request, init?: RequestInit) => Promise<Response>) => fn as typeof fetch;
 const localConfig: ConfigFile = { provider: "local", baseUrl: "http://127.0.0.1:6656/v1", model: "Julia-1-BF16", timeoutMs: 10_000 };
+
+test("the provider factory rejects unknown names instead of resolving inherited properties", () => {
+  const fetcher = mockFetch(async () => Response.json({}));
+  for (const provider of ["constructor", "toString", "bogus"]) {
+    assert.throws(() => createProvider({ ...localConfig, provider: provider as any }, fetcher), /Invalid decision provider/);
+  }
+  const provider = createProvider(localConfig, fetcher);
+  assert.equal(provider.name, "local");
+  assert.equal(provider.model, localConfig.model);
+});
 function readConfig(env: NodeJS.ProcessEnv = {}) {
   const provider = env.DECISIONS_PROVIDER === "openrouter" ? "openrouter" : "local";
   return loadConfig(env, {

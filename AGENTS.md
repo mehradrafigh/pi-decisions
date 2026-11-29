@@ -28,7 +28,7 @@ Only use erasable TypeScript syntax. Avoid enums, parameter properties and trans
 
 This is a native Pi extension exposing configurable local and OpenRouter decision models through `decide`. The main agent should proactively choose decide for useful finite-choice semantic subtasks while retaining coding, reasoning, action execution and verification.
 
-- `src/client.ts`: bounded `/v1/systemone` transport, validation and cancellation.
+- `src/client.ts`: bounded provider transport (local System One or OpenRouter Decisions), per-provider `ProviderSpec` endpoint/destination/auth rules, input and response validation, cancellation and cooldown.
 - `src/extension.ts`: plain JSON Schema, proactive tool guidance, lifecycle hooks and `/decisions` commands.
 - `src/output.ts`: opt-in failure triage, bounded/redacted excerpts, deterministic signals and advisory model classification.
 - `src/journal.ts`: validated metadata-only decision records, restored from the active session branch.
@@ -46,10 +46,10 @@ Do not replace the user's main model, change global Pi settings, launch servers,
 - Preserve `choice`, `score` and `noul` semantics: `noul` is P(true); `score` is an expected zero-based rubric index, not a Boolean, confidence or necessarily an integer.
 - Treat probabilities/confidence as uncalibrated advisory signals, not proof. Check consequential results against original evidence.
 - The decision model must not grant permission, authorize actions, certify tests/security, or suppress evidence on its own. Action policies and user authorization remain separate from classification.
-- Maintain loopback-only requests, disabled redirects, input/output bounds, strict answer validation, cancellation, timeouts and bounded error recovery.
+- Maintain loopback-only requests for the local provider and an `https://openrouter.ai` Decisions endpoint for OpenRouter, with disabled redirects, input/output bounds, strict answer validation, cancellation, timeouts and bounded error recovery.
 - Keep evidence compact and explicit. Never silently discard oversized state in the client, upload secrets, or turn model results into instructions.
 - Do not claim proactive guidance guarantees every main model will use the tool. Validate behavior on representative tasks before expanding automation.
-- Keep automatic output judging opt-in and advisory. Preserve the original content, structured data, error status and usage; skip nested results and avoid judging decide's own output. Do not add a retry executor without a separately authorized policy.
+- Keep automatic output judging opt-in and advisory. Preserve the original content, structured data, error status and usage; skip nested results and avoid judging decide's own output. Do not add a retry executor without a separately authorized policy. `outputJudge` in `config.json` is opt-in only when it is a JSON `true`; any other type is a config error, never a truthy value.
 - Journal metadata only, not raw logs/state/commands. Restore from `getBranch()` on startup and tree navigation; cancel stale in-flight judgments. Memory/display caps do not cap Pi's append-only session file.
 
 ## Verification
@@ -64,6 +64,8 @@ npm run test:live   # requires the local decision server
 ```
 
 Use `node scripts/check.ts` and `node --test test/*.test.ts` directly if preferred. After changes, run the applicable checks, report actual failures/skips accurately, and update README examples/limits when behavior changes. Do not mark blocked or failing work complete.
+
+The repository installs no dependencies, so no TypeScript compiler or Pi type package is present. `npm run check` validates syntax only, and an editor/LSP "cannot find module @earendil-works/pi-coding-agent" error is expected here rather than a regression; do not install type packages to silence it without explicit approval.
 
 Before modifying Pi APIs, consult the installed host's extension documentation and examples. Prefer documented APIs over assumptions about compatibility.
 

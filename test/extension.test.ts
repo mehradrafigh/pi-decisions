@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GUIDELINES, OUTPUT_SCHEMA, SMOKE_INPUT, prepareInput } from "../src/extension.ts";
+import { GUIDELINES, OUTPUT_SCHEMA, SMOKE_INPUT, prepareInput, resolveOutputJudge } from "../src/extension.ts";
 import { harness } from "./helpers.ts";
 
 test("registers a direct tool with proactive guidance and an opt-in output hook, without model switching", () => {
@@ -21,6 +21,15 @@ test("registers a direct tool with proactive guidance and an opt-in output hook,
   assert.equal(tool.annotations.idempotentHint, true);
   assert.match(tool.promptGuidelines.join("\n"), /tools\.decide inside a codemode script/);
   assert.deepEqual([...h.handlers.keys()], ["session_start", "session_tree", "session_shutdown", "tool_result"]);
+});
+
+test("only a JSON boolean enables the output judge; a string is a config error, not \"true\"", () => {
+  const config = { provider: "local" as const, baseUrl: "http://127.0.0.1:6656/v1", model: "test-model" };
+  assert.equal(resolveOutputJudge({}, { ...config, outputJudge: true }), "1");
+  assert.equal(resolveOutputJudge({}, { ...config, outputJudge: false }), "0");
+  assert.equal(resolveOutputJudge({}, config), "0");
+  assert.equal(resolveOutputJudge({ DECISIONS_OUTPUT_JUDGE: "1" }, { ...config, outputJudge: false }), "1");
+  assert.throws(() => resolveOutputJudge({}, { ...config, outputJudge: "false" as any }), /must be a boolean/);
 });
 
 test("normalizes JSON object state for codemode-friendly calls", () => {

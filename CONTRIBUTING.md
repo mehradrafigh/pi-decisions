@@ -11,10 +11,11 @@ No dependency installation is required for offline development.
 ## Workflow
 
 1. Make the smallest change that solves the problem.
-2. Keep provider-specific behavior inside provider adapters.
-3. Preserve bounded input/output handling, cancellation, strict response validation, and advisory-only semantics.
-4. Do not commit `config.json`, API keys, private logs, or generated files.
-5. Run:
+2. Keep provider-specific behavior inside the `ProviderSpec` entries in `src/client.ts`.
+3. Keep answer validation in `parseAnswer` in `src/client.ts`; journal restoration reuses it, so a rule change applies to both the live response and stored history.
+4. Preserve bounded input/output handling, cancellation, strict response validation, and advisory-only semantics.
+5. Do not commit `config.json`, API keys, private logs, or generated files.
+6. Run:
 
    ```sh
    npm run check
@@ -22,6 +23,6 @@ No dependency installation is required for offline development.
    npm run test:pi
    ```
 
-6. Update the README when public behavior, configuration, limits, or supported providers change.
+7. Update the README when public behavior, configuration, limits, or supported providers change.
 
 Adding a runtime or development dependency requires explicit approval. Prefer Node.js built-ins and the existing Pi host APIs.

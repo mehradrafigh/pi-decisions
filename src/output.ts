@@ -95,13 +95,13 @@ export function prepareOutput(event: OutputEvent): PreparedOutput | undefined {
   // Rate limiting may mean a temporary throttle OR exhausted quota. Do not infer retryability.
   if (/\b(?:HTTP\s*[:=]?\s*|status(?:\s+code)?["']?\s*[:=]\s*)429\b/i.test(clean)) matches.add("unknown");
   const truncated = Buffer.byteLength(raw) > 6000 || /\[(?:[^\]\n]*\btruncated\b|\.\.\. omitted)/i.test(clean);
-  const focused = clean.split("\n").filter((line) => failureHint(line) || /AI\s*Core|deployment|resource.group/i.test(line)).join("\n");
+  const focused = clean.split("\n").filter(failureHint).join("\n");
   const evidence = Buffer.byteLength(clean) <= 6000 ? clean
     : `BEGINNING\n${start(clean, 900)}\n[... excerpt ...]\nFAILURE LINES\n${clip(focused, 2700)}\n[... excerpt ...]\nEND\n${end(clean, 1800)}`;
   const ruleCategory = matches.size > 1 ? "unknown" : [...matches][0];
   return {
     input: { state: evidence, questions: OUTPUT_QUESTIONS },
-    truncated, redacted: bounded !== redactEvidence(bounded),
+    truncated, redacted: clean !== bounded,
     // A partial log must not acquire a blanket transient verdict from one visible line.
     ruleCategory: truncated && ruleCategory === "transient_service" ? "unknown" : ruleCategory,
   };
