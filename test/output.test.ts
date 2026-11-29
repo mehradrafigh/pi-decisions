@@ -19,8 +19,8 @@ function response(choice = "transient_service") {
 test("only relevant top-level tool results are eligible, including failed CI fetched successfully", () => {
   assert.equal(prepareOutput(event("42 tests passed, 0 failed, no errors")), undefined);
   assert.equal(prepareOutput(event("HTTP 503", { toolName: "read" })), undefined);
-  assert.equal(prepareOutput(event("HTTP 503", { toolName: "julia_ask" })), undefined);
-  assert.equal(prepareOutput(event("failure", { toolName: "codemode", input: { code: "return await tools.julia_ask(input)" } })), undefined);
+  assert.equal(prepareOutput(event("HTTP 503", { toolName: "decide" })), undefined);
+  assert.equal(prepareOutput(event("failure", { toolName: "codemode", input: { code: "return await tools.decide(input)" } })), undefined);
   assert.equal(prepareOutput(event("HTTP 503", { parentToolCallId: "outer" })), undefined);
   assert.equal(prepareOutput(event("", { isError: true })), undefined);
   assert.ok(prepareOutput(event("Process stopped", { details: { exitCode: 1 } })));
@@ -84,13 +84,13 @@ test("judge is opt-in; controls and master off prevent automatic requests", asyn
     globalThis.fetch = async () => { requests++; return Response.json(response()); };
     const h = harness();
     assert.equal(await h.handlers.get("tool_result")(semantic, h.ctx), undefined);
-    await h.commands.get("julia").handler("output on", h.ctx);
+    await h.commands.get("decisions").handler("output on", h.ctx);
     assert.ok(await h.handlers.get("tool_result")(semantic, h.ctx));
     assert.equal(requests, 1);
-    await h.commands.get("julia").handler("off", h.ctx);
+    await h.commands.get("decisions").handler("off", h.ctx);
     assert.equal(await h.handlers.get("tool_result")(semantic, h.ctx), undefined);
-    await h.commands.get("julia").handler("on", h.ctx);
-    await h.commands.get("julia").handler("output off", h.ctx);
+    await h.commands.get("decisions").handler("on", h.ctx);
+    await h.commands.get("decisions").handler("output off", h.ctx);
     assert.equal(await h.handlers.get("tool_result")(semantic, h.ctx), undefined);
     assert.equal(requests, 1);
   } finally { globalThis.fetch = original; }
@@ -174,7 +174,7 @@ test("cancellation, disabling and branch navigation discard in-flight judgments"
       const pending = h.handlers.get("tool_result")(semantic, h.ctx);
       await ready;
       if (action === "abort") controller.abort();
-      else if (action === "output off") await h.commands.get("julia").handler(action, h.ctx);
+      else if (action === "output off") await h.commands.get("decisions").handler(action, h.ctx);
       else await h.handlers.get(action)({}, h.ctx);
       assert.equal(await pending, undefined);
       assert.equal(h.getBranch().length, 0);
@@ -187,6 +187,6 @@ test("journal persistence failure cannot suppress a completed tool result", asyn
   h.api.appendEntry = () => { throw new Error("disk unavailable"); };
   const patch = await h.handlers.get("tool_result")(event("HTTP 503"), h.ctx);
   assert.match(patch.content.at(-1).text, /transient_service/);
-  await h.commands.get("julia").handler("last", h.ctx);
+  await h.commands.get("decisions").handler("last", h.ctx);
   assert.match(h.notices.at(-1)!, /transient_service/); // Retained in memory, not falsely persisted.
 });

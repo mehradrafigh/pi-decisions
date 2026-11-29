@@ -82,7 +82,7 @@ function failureHint(text: string): boolean {
 export function prepareOutput(event: OutputEvent): PreparedOutput | undefined {
   if (!["bash", "codemode"].includes(event.toolName) || event.parentToolCallId) return;
   const script = (event.input as { code?: unknown } | undefined)?.code;
-  if (event.toolName === "codemode" && typeof script === "string" && /\bjulia_ask\b/.test(script)) return;
+  if (event.toolName === "codemode" && typeof script === "string" && /\bdecide\b/.test(script)) return;
   const raw = event.content.filter((c) => c.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n");
   if (!raw.trim()) return;
   const bounded = clip(raw, 48_000);
@@ -125,5 +125,5 @@ export function outputNotice(verdict: OutputVerdict, prepared: PreparedOutput): 
   const confidence = verdict.result?.answers.failure;
   const score = confidence?.type === "choice" && confidence.confidence !== undefined
     ? `; uncalibrated confidence ${confidence.confidence.toFixed(3)}` : "";
-  return `[pi-julia] Advisory failure classification: ${verdict.category} (${verdict.method}${score}). ${ADVICE[verdict.category]}${prepared.truncated ? " Evidence was truncated; inspect the full original output." : ""} Original status/output remains authoritative; this is not authorization or a verified root cause.`;
+  return `[pi-decisions] Advisory failure classification: ${verdict.category} (${verdict.method}${score}). ${ADVICE[verdict.category]}${prepared.truncated ? " Evidence was truncated; inspect the full original output." : ""} Original status/output remains authoritative; this is not authorization or a verified root cause.`;
 }

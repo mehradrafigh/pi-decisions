@@ -8,7 +8,7 @@ export function harness(output = false) {
   const notices: string[] = [];
   const messages: unknown[] = [];
   let branch: any[] = [];
-  let active = ["read", "bash", "julia_ask"];
+  let active = ["read", "bash", "decide"];
   const api = {
     registerTool: (tool: any) => tools.set(tool.name, tool),
     registerCommand: (name: string, command: any) => commands.set(name, command),
@@ -22,13 +22,13 @@ export function harness(output = false) {
     hasUI: true, sessionManager: { getBranch: () => branch },
     ui: { setStatus: () => {}, notify: (message: string) => notices.push(message) },
   };
-  const previous = process.env.JULIA_OUTPUT_JUDGE;
+  const previous = process.env.DECISIONS_OUTPUT_JUDGE;
   try {
-    process.env.JULIA_OUTPUT_JUDGE = output ? "1" : "0";
+    process.env.DECISIONS_OUTPUT_JUDGE = output ? "1" : "0";
     juliaExtension(api as unknown as ExtensionAPI);
   } finally {
-    if (previous === undefined) delete process.env.JULIA_OUTPUT_JUDGE;
-    else process.env.JULIA_OUTPUT_JUDGE = previous;
+    if (previous === undefined) delete process.env.DECISIONS_OUTPUT_JUDGE;
+    else process.env.DECISIONS_OUTPUT_JUDGE = previous;
   }
   return { tools, commands, handlers, notices, messages, api, ctx, getBranch: () => branch, setBranch: (entries: any[]) => { branch = entries; } };
 }

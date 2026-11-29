@@ -38,22 +38,22 @@ async function findPi() {
 const host = await findPi();
 const { discoverAndLoadExtensions } = await import(pathToFileURL(host.entry).href);
 const root = fileURLToPath(new URL("../", import.meta.url));
-const agentDir = await mkdtemp(join(tmpdir(), "pi-julia-loader-"));
+const agentDir = await mkdtemp(join(tmpdir(), "pi-decisions-loader-"));
 try {
   const result = await discoverAndLoadExtensions([], root, agentDir);
   assert.deepEqual(result.errors, []);
-  const loaded = result.extensions.find((e: { resolvedPath: string }) => e.resolvedPath === join(root, ".pi/extensions/julia.ts"));
+  const loaded = result.extensions.find((e: { resolvedPath: string }) => e.resolvedPath === join(root, ".pi/extensions/decisions.ts"));
   assert.ok(loaded, "Project extension must be discovered");
-  const tool = loaded.tools.get("julia_ask")?.definition;
+  const tool = loaded.tools.get("decide")?.definition;
   assert.ok(tool);
   assert.deepEqual(tool.promptGuidelines, GUIDELINES);
   assert.deepEqual(tool.parameters, PARAMETERS);
   assert.deepEqual(tool.outputSchema, OUTPUT_SCHEMA);
   assert.equal(tool.exposure, "direct");
-  assert.ok(loaded.commands.has("julia"));
+  assert.ok(loaded.commands.has("decisions"));
   assert.ok(loaded.handlers.has("tool_result"), "Automatic output hook must be registered");
   assert.ok(loaded.handlers.has("session_tree"), "Journal must follow branch navigation");
-  console.log(`Pi ${host.version}: project extension, plain JSON Schema, output hook, branch-aware journal hooks and /julia command loaded successfully. No project dependencies installed.`);
+  console.log(`Pi ${host.version}: project extension, plain JSON Schema, output hook, branch-aware journal hooks and /decisions command loaded successfully. No project dependencies installed.`);
 } finally {
   await rm(agentDir, { recursive: true, force: true });
 }

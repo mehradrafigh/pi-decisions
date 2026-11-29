@@ -8,10 +8,10 @@ Upstream registers `jev_ask` as the **model-callable tool** and `jev` as the **s
 
 The equivalent here is now:
 
-- `julia_ask`: model-callable tool, renamed from `julia_decide`.
-- `/julia`: unchanged status/check/on/off command.
+- `decide`: model-callable tool, renamed from `julia_decide`.
+- `/decisions`: unchanged status/check/on/off command.
 
-There is no `/jev_ask` command upstream, so no `/julia_ask` command was added. Request shapes and Julia semantics are unchanged.
+There is no `/jev_ask` command upstream, so no `/decide` command was added. Request shapes and Julia semantics are unchanged.
 
 **Implementation update:** the initial opt-in failure-output judge and metadata-only, branch-aware journal are now implemented; see [README.md](../README.md#automatic-failure-output-judge). They do not rerun CI jobs or track recovery outcomes. The comparison below records the original recommendations; caching, layered configuration, enforcement and a representative held-out Julia evaluation set remain future work.
 
@@ -36,7 +36,7 @@ A Julia adaptation should:
 - Include the relevant service, failed job/step, command and evidence excerpt. For long logs use deliberate bounded selection with truncation markers, not merely the first 2,000 characters. Preserve access to the original evidence.
 - Use concrete finite-choice labels with an insufficient-evidence option; independently validate that the wording actually works with Julia.
 - Return advisory failure categories, not authorization to rerun a command.
-- Preserve `structuredContent`, error status and the original tool contract. Respect `parentToolCallId` to avoid redundant judgments and changing results consumed internally by codemode scripts. Exclude `julia_ask` itself to avoid feedback loops.
+- Preserve `structuredContent`, error status and the original tool contract. Respect `parentToolCallId` to avoid redundant judgments and changing results consumed internally by codemode scripts. Exclude `decide` itself to avoid feedback loops.
 - If unavailable, leave the original tool result intact and report diagnostics without repeatedly interrupting the user.
 
 **CI execution remains a separate policy.** For an evidenced temporary AI Core outage, the babysit skill can be authorized to retry only failed jobs with bounded attempts/backoff and check the new run. Authentication/configuration/code failures need investigation instead. A transient failure does not make an arbitrary command idempotent: payment calls, publishing and destructive operations can have taken effect before a timeout. Do not copy upstream's generic “retry unchanged” sentence as an execution rule.
@@ -45,7 +45,7 @@ A Julia adaptation should:
 
 Borrow `/jev last`, `/jev output`, `/jev log` and metadata-only session entries. See [`src/journal.ts`](https://github.com/y0usaf/pi-jev/blob/cae0d673ee9f7af70c1f7e43710ac0041910eec6/src/journal.ts).
 
-Suggested Julia commands: `/julia last` and `/julia log`, later `/julia output` if an output judge exists. Store category, probabilities, duration, model, question-policy version and associated call/job ID. Avoid copying raw logs, credentials or full state into a second persistent record. Rehydrate from the active session branch and refresh on navigation; do not blindly adopt upstream's all-entry restoration. A record is an earlier model judgment, not a verified fact.
+Suggested Julia commands: `/decisions last` and `/decisions log`, later `/decisions output` if an output judge exists. Store category, probabilities, duration, model, question-policy version and associated call/job ID. Avoid copying raw logs, credentials or full state into a second persistent record. Rehydrate from the active session branch and refresh on navigation; do not blindly adopt upstream's all-entry restoration. A record is an earlier model judgment, not a verified fact.
 
 This would make it possible to see why a retry was recommended and whether advice was correct, without another inference request.
 

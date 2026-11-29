@@ -84,42 +84,42 @@ test("history survives fresh extension load and follows the active branch after 
   const h = harness();
   h.setBranch([entry(a)]);
   await h.handlers.get("session_start")({}, h.ctx);
-  await h.commands.get("julia").handler("last", h.ctx);
+  await h.commands.get("decisions").handler("last", h.ctx);
   assert.match(h.notices.at(-1)!, /branch-a/);
   h.setBranch([entry(b)]);
   await h.handlers.get("session_tree")({}, h.ctx);
-  await h.commands.get("julia").handler("last", h.ctx);
+  await h.commands.get("decisions").handler("last", h.ctx);
   assert.match(h.notices.at(-1)!, /branch-b/);
   assert.doesNotMatch(h.notices.at(-1)!, /branch-a/);
   const reloaded = harness();
   reloaded.setBranch(h.getBranch());
   await reloaded.handlers.get("session_start")({}, reloaded.ctx);
-  await reloaded.commands.get("julia").handler("log", reloaded.ctx);
+  await reloaded.commands.get("decisions").handler("log", reloaded.ctx);
   assert.match(reloaded.notices.at(-1)!, /branch-b/);
   h.setBranch([]);
   await h.handlers.get("session_tree")({}, h.ctx);
-  await h.commands.get("julia").handler("last", h.ctx);
+  await h.commands.get("decisions").handler("last", h.ctx);
   assert.match(h.notices.at(-1)!, /No decisions/);
 });
 
-test("explicit julia_ask decisions are persisted without state, question text or option descriptions", async () => {
+test("explicit decide decisions are persisted without state, question text or option descriptions", async () => {
   const original = globalThis.fetch;
   try {
     globalThis.fetch = async () => Response.json(result);
     const h = harness();
-    await h.tools.get("julia_ask").execute("ask-1", SMOKE_INPUT, undefined, undefined, h.ctx);
+    await h.tools.get("decide").execute("ask-1", SMOKE_INPUT, undefined, undefined, h.ctx);
     const saved = h.getBranch()[0];
     assert.equal(saved.customType, JOURNAL_TYPE);
     assert.equal(saved.data.kind, "ask");
     assert.equal(saved.data.answers.team.choice, "billing");
     assert.doesNotMatch(JSON.stringify(saved), /Customer reports|Which team|payment disputes/);
-    await h.commands.get("julia").handler("output", h.ctx);
+    await h.commands.get("decisions").handler("output", h.ctx);
     assert.match(h.notices.at(-1)!, /No output decisions/);
     assert.equal(h.messages.length, 0);
   } finally { globalThis.fetch = original; }
 });
 
-test("journal read/write failures do not turn successful julia_ask into a failure", async () => {
+test("journal read/write failures do not turn successful decide into a failure", async () => {
   const original = globalThis.fetch;
   try {
     globalThis.fetch = async () => Response.json(result);
@@ -127,7 +127,7 @@ test("journal read/write failures do not turn successful julia_ask into a failur
     h.ctx.sessionManager.getBranch = () => { throw new Error("bad file"); };
     await h.handlers.get("session_start")({}, h.ctx);
     h.api.appendEntry = () => { throw new Error("cannot write"); };
-    const returned = await h.tools.get("julia_ask").execute("call", SMOKE_INPUT, undefined, undefined, h.ctx);
+    const returned = await h.tools.get("decide").execute("call", SMOKE_INPUT, undefined, undefined, h.ctx);
     assert.equal(returned.details.answers.team.choice, "billing");
     assert.equal(h.notices.length, 1); // Diagnostics are throttled.
   } finally { globalThis.fetch = original; }

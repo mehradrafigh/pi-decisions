@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Answer, DecisionResult } from "./client.ts";
 import { CATEGORIES, OUTPUT_POLICY, type FailureCategory, type OutputVerdict, type PreparedOutput } from "./output.ts";
 
-export const JOURNAL_TYPE = "pi-julia-decision";
+export const JOURNAL_TYPE = "pi-decisions-decision";
 export const JOURNAL_CAP = 100;
 const TOOL_CALL_ID_MAX = 2048;
 export type DecisionRecord = {
@@ -10,7 +10,7 @@ export type DecisionRecord = {
   id: string;
   at: number;
   kind: "ask" | "output";
-  tool: "julia_ask" | "bash" | "codemode";
+  tool: "decide" | "bash" | "codemode";
   toolCallId: string;
   policy: "ask-v1" | typeof OUTPUT_POLICY;
   method: "model" | "rules" | "unavailable";
@@ -69,14 +69,14 @@ function parseAnswers(value: unknown): Record<string, Answer> | undefined {
 /** Session files are editable. Validate and copy only known metadata; never restore arbitrary text. */
 export function parseRecord(v: unknown): DecisionRecord | undefined {
   if (!object(v) || v.version !== 1 || !text(v.id, 64) || !finite(v.at) || v.at > 8.64e15) return;
-  if (!["ask", "output"].includes(v.kind as string) || !["julia_ask", "bash", "codemode"].includes(v.tool as string)) return;
+  if (!["ask", "output"].includes(v.kind as string) || !["decide", "bash", "codemode"].includes(v.tool as string)) return;
   if (!text(v.toolCallId, TOOL_CALL_ID_MAX) || !finite(v.elapsedMs) || !Number.isSafeInteger(v.inputTokens) || (v.inputTokens as number) < 0) return;
   if (!["model", "rules", "unavailable"].includes(v.method as string)) return;
   if (v.model !== undefined && !text(v.model, 256)) return;
   if (v.truncated !== undefined && typeof v.truncated !== "boolean") return;
   if (v.redacted !== undefined && typeof v.redacted !== "boolean") return;
-  if (v.kind === "ask" && (v.tool !== "julia_ask" || v.method !== "model" || v.policy !== "ask-v1")) return;
-  if (v.kind === "output" && (v.tool === "julia_ask" || v.policy !== OUTPUT_POLICY || !CATEGORIES.includes(v.category as FailureCategory))) return;
+  if (v.kind === "ask" && (v.tool !== "decide" || v.method !== "model" || v.policy !== "ask-v1")) return;
+  if (v.kind === "output" && (v.tool === "decide" || v.policy !== OUTPUT_POLICY || !CATEGORIES.includes(v.category as FailureCategory))) return;
   const answers = v.answers === undefined ? undefined : parseAnswers(v.answers);
   if (v.answers !== undefined && !answers) return;
   if (v.method === "model" && (!answers || !text(v.model, 256))) return;
@@ -95,7 +95,7 @@ export function parseRecord(v: unknown): DecisionRecord | undefined {
 
 export function askRecord(toolCallId: string, result: DecisionResult): DecisionRecord {
   return {
-    version: 1, id: randomUUID(), at: Date.now(), kind: "ask", tool: "julia_ask", toolCallId: boundedToolCallId(toolCallId),
+    version: 1, id: randomUUID(), at: Date.now(), kind: "ask", tool: "decide", toolCallId: boundedToolCallId(toolCallId),
     policy: "ask-v1", method: "model", model: result.model, answers: result.answers,
     elapsedMs: result.elapsedMs, inputTokens: result.usage.input_tokens,
   };
@@ -131,6 +131,6 @@ export function summarizeRecord(record: DecisionRecord): string {
     const value = answer.type === "choice" ? answer.choice : answer.type === "noul" ? `P(true)=${answer.noul.toFixed(3)}` : `score=${answer.score.toFixed(3)}`;
     return `${id}=${value}`;
   }).join(", ");
-  // One bounded line for /julia log; /julia last shows the complete metadata.
+  // One bounded line for /decisions log; /decisions last shows the complete metadata.
   return `${new Date(record.at).toISOString()} ${record.kind} ${record.tool} ${record.toolCallId.slice(0, 48)}: ${decisions.slice(0, 320)} (${record.method}, ${record.elapsedMs}ms${record.truncated ? ", truncated" : ""})`;
 }

@@ -13,7 +13,24 @@ export type DecisionResult = {
   usage: { input_tokens: number; output_tokens: number };
   elapsedMs: number;
 };
-export type Config = { baseUrl: string; model: string; timeoutMs: number };
+export type Provider = "local" | "openrouter";
+export type Config = { provider: Provider; baseUrl: string; model: string; timeoutMs: number; apiKey?: string };
+export type ConfigFile = {
+  provider: Provider;
+  baseUrl: string;
+  model: string;
+  timeoutMs?: number;
+  apiKey?: string;
+  outputJudge?: boolean;
+};
+export type ProviderResponse = { raw: unknown; model: string };
+
+/** Provider strategy (port). Wire formats and authentication stay behind this interface. */
+export interface DecisionProvider {
+  readonly name: Provider;
+  readonly model: string;
+  decide(input: DecisionInput, signal: AbortSignal): Promise<ProviderResponse>;
+}
 
 export const LIMITS = { stateBytes: 12_000, requestBytes: 24_000, questions: 16, responseBytes: 64_000 };
 const ID = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -31,18 +48,30 @@ function probability(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
-/** Local-only by design. Tool arguments cannot change the destination. */
-export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const url = new URL(env.JULIA_BASE_URL ?? "http://127.0.0.1:6656/v1");
-  check(["http:", "https:"].includes(url.protocol), "JULIA_BASE_URL must use HTTP(S)");
-  check(["127.0.0.1", "[::1]"].includes(url.hostname), "JULIA_BASE_URL must use a loopback IP (127.0.0.1 or [::1])");
-  check(!url.username && !url.password && !url.search && !url.hash, "JULIA_BASE_URL cannot contain credentials, query, or fragment");
-  check(url.pathname.replace(/\/$/, "") === "/v1", "JULIA_BASE_URL must end in /v1");
-  const timeoutMs = Number(env.JULIA_TIMEOUT_MS ?? 10_000);
-  check(Number.isInteger(timeoutMs) && timeoutMs >= 100 && timeoutMs <= 120_000, "JULIA_TIMEOUT_MS must be 100–120000");
-  const model = env.JULIA_MODEL ?? "Julia-1-BF16";
-  check(nonempty(model, 256), "JULIA_MODEL must be a nonempty model ID");
-  return { baseUrl: url.href.replace(/\/$/, ""), model, timeoutMs };
+/** Provider and destination come from process configuration, never tool arguments. */
+export function readConfig(env: NodeJS.ProcessEnv = process.env, file?: ConfigFile): Config {
+  const provider = file?.provider ?? env.DECISIONS_PROVIDER;
+  check(provider === "local" || provider === "openrouter", "config.json must define provider as local or openrouter");
+  const baseUrl = file?.baseUrl ?? (provider === "openrouter" ? env.OPENROUTER_BASE_URL : env.DECISIONS_BASE_URL);
+  check(nonempty(baseUrl, 2048), "config.json must define baseUrl");
+  const url = new URL(baseUrl);
+  check(url.protocol === (provider === "openrouter" ? "https:" : url.protocol), "Decision endpoint must use HTTPS");
+  check(!url.username && !url.password && !url.search && !url.hash, "Decision endpoint cannot contain credentials, query, or fragment");
+  if (provider === "local") {
+    check(["http:", "https:"].includes(url.protocol), "DECISIONS_BASE_URL must use HTTP(S)");
+    check(["127.0.0.1", "[::1]"].includes(url.hostname), "DECISIONS_BASE_URL must use a loopback IP (127.0.0.1 or [::1])");
+    check(url.pathname.replace(/\/$/, "") === "/v1", "DECISIONS_BASE_URL must end in /v1");
+  } else {
+    check(url.hostname === "openrouter.ai", "OPENROUTER_BASE_URL must use openrouter.ai");
+    check(url.pathname.replace(/\/$/, "") === "/api/alpha/decisions", "OPENROUTER_BASE_URL must point to the Decisions API");
+    check(nonempty(file?.apiKey ?? (file ? undefined : env.OPENROUTER_API_KEY), 512), "config.json must define apiKey for the OpenRouter provider");
+  }
+  const timeoutMs = Number(file?.timeoutMs ?? env.DECISIONS_TIMEOUT_MS ?? 10_000);
+  check(Number.isInteger(timeoutMs) && timeoutMs >= 100 && timeoutMs <= 120_000, "timeoutMs must be 100–120000");
+  const model = file?.model ?? env.DECISIONS_MODEL;
+  check(nonempty(model, 256), "config.json must define model");
+  const apiKey = file?.apiKey ?? (file ? undefined : env.OPENROUTER_API_KEY);
+  return { provider, baseUrl: url.href.replace(/\/$/, ""), model, timeoutMs, ...(apiKey !== undefined ? { apiKey } : {}) };
 }
 
 export function validateInput(value: unknown): asserts value is DecisionInput {
@@ -77,24 +106,24 @@ export function validateInput(value: unknown): asserts value is DecisionInput {
 }
 
 function distribution(value: unknown, keys: string[]): Record<string, number> {
-  check(object(value) && Object.keys(value).length === keys.length, "Invalid Julia probability distribution");
+  check(object(value) && Object.keys(value).length === keys.length, "Invalid decision probability distribution");
   const pairs = keys.map((key) => {
     check(Object.hasOwn(value, key) && probability(value[key]), `Missing/invalid probability for ${key}`);
     return [key, value[key]] as const;
   });
-  check(Math.abs(pairs.reduce((sum, [, p]) => sum + p, 0) - 1) <= 0.01, "Julia probabilities do not sum to 1");
+  check(Math.abs(pairs.reduce((sum, [, p]) => sum + p, 0) - 1) <= 0.01, "Decision probabilities do not sum to 1");
   return Object.fromEntries(pairs);
 }
 
 /** Normalize only known fields; arbitrary server text never becomes instructions. */
 export function parseResult(raw: unknown, input: DecisionInput, model: string, elapsedMs: number): DecisionResult {
-  check(object(raw) && object(raw.answers), "Julia response is missing answers");
-  check(raw.model === model, "Julia returned an unexpected model ID");
+  check(object(raw) && object(raw.answers), "Decision response is missing answers");
+  check(typeof raw.model === "string" && (raw.model === model || raw.model.startsWith(`${model}-`)), "Decision service returned an unexpected model ID");
   const answers: Record<string, Answer> = Object.create(null);
-  check(Object.keys(raw.answers).length === Object.keys(input.questions).length, "Julia returned an unexpected number of answers");
+  check(Object.keys(raw.answers).length === Object.keys(input.questions).length, "Decision service returned an unexpected number of answers");
   for (const [id, q] of Object.entries(input.questions)) {
     const a = Object.hasOwn(raw.answers, id) ? raw.answers[id] : undefined;
-    check(object(a) && a.type === q.type, `Missing/mismatched Julia answer: ${id}`);
+    check(object(a) && a.type === q.type, `Missing/mismatched decision answer: ${id}`);
     if (q.type === "noul") {
       check(probability(a.noul), `${id}: invalid true probability`);
       answers[id] = { type: "noul", noul: a.noul };
@@ -115,12 +144,12 @@ export function parseResult(raw: unknown, input: DecisionInput, model: string, e
       answers[id] = { type: "score", score: a.score, probabilities, ...confidence };
     }
   }
-  check(object(raw.usage) && Number.isSafeInteger(raw.usage.input_tokens) && (raw.usage.input_tokens as number) >= 0 && raw.usage.output_tokens === 0, "Invalid Julia usage");
-  return { model, answers, usage: { input_tokens: raw.usage.input_tokens as number, output_tokens: 0 }, elapsedMs };
+  check(object(raw.usage) && Number.isSafeInteger(raw.usage.input_tokens) && (raw.usage.input_tokens as number) >= 0 && Number.isSafeInteger(raw.usage.output_tokens) && (raw.usage.output_tokens as number) >= 0, "Invalid decision usage");
+  return { model: raw.model as string, answers, usage: { input_tokens: raw.usage.input_tokens as number, output_tokens: raw.usage.output_tokens as number }, elapsedMs };
 }
 
 async function readBoundedJson(response: Response): Promise<unknown> {
-  check(response.body, "Empty Julia response");
+  check(response.body, "Empty decision response");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -129,7 +158,7 @@ async function readBoundedJson(response: Response): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      check(size <= LIMITS.responseBytes, "Julia response exceeds size limit");
+      check(size <= LIMITS.responseBytes, "Decision response exceeds size limit");
       chunks.push(value);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -139,40 +168,78 @@ async function readBoundedJson(response: Response): Promise<unknown> {
   }
 }
 
-export class JuliaClient {
-  readonly config: Config;
-  private blockedUntil = 0;
-  private fetcher: typeof fetch;
-  constructor(config = readConfig(), fetcher: typeof fetch = fetch) {
+class HttpDecisionProvider implements DecisionProvider {
+  readonly name: Provider;
+  readonly model: string;
+  private readonly url: string;
+  private readonly apiKey: string | undefined;
+  private readonly fetcher: typeof fetch;
+  constructor(
+    name: Provider,
+    url: string,
+    model: string,
+    apiKey: string | undefined,
+    fetcher: typeof fetch,
+  ) {
+    this.name = name;
+    this.url = url;
+    this.model = model;
+    this.apiKey = apiKey;
     this.fetcher = fetcher;
-    // Validate explicit configurations too, including those used by tests.
-    this.config = readConfig({ JULIA_BASE_URL: config.baseUrl, JULIA_MODEL: config.model, JULIA_TIMEOUT_MS: String(config.timeoutMs) });
+  }
+
+  async decide(input: DecisionInput, signal: AbortSignal): Promise<ProviderResponse> {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+    const response = await this.fetcher(this.url, {
+      method: "POST", headers,
+      body: JSON.stringify({ ...input, model: this.model }),
+      signal, redirect: "error",
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`${this.name} HTTP ${response.status}; check the model and decision endpoint`);
+    }
+    return { raw: await readBoundedJson(response), model: this.model };
+  }
+}
+
+/** Factory registry. Add a provider strategy here without changing DecisionClient. */
+const PROVIDER_FACTORIES: Record<Provider, (config: Config, fetcher: typeof fetch) => DecisionProvider> = {
+  local: (config, fetcher) => new HttpDecisionProvider("local", `${config.baseUrl}/systemone`, config.model, config.apiKey, fetcher),
+  openrouter: (config, fetcher) => new HttpDecisionProvider("openrouter", config.baseUrl, config.model, config.apiKey, fetcher),
+};
+
+export function createProvider(config: Config, fetcher: typeof fetch = fetch): DecisionProvider {
+  check(config.provider in PROVIDER_FACTORIES, "Invalid decision provider");
+  check(nonempty(config.model, 256), "Invalid decision model");
+  return PROVIDER_FACTORIES[config.provider](config, fetcher);
+}
+
+export class DecisionClient {
+  readonly config: Config;
+  readonly provider: DecisionProvider;
+  private blockedUntil = 0;
+  constructor(config = readConfig(), fetcher: typeof fetch = fetch) {
+    this.config = config;
+    this.provider = createProvider(config, fetcher);
   }
 
   async decide(input: DecisionInput, signal?: AbortSignal): Promise<DecisionResult> {
     validateInput(input);
     signal?.throwIfAborted();
-    if (Date.now() < this.blockedUntil) throw new Error("Julia is cooling down after an error. Continue with the main model; retry after 30 seconds.");
+    if (Date.now() < this.blockedUntil) throw new Error("Decision provider is cooling down after an error. Continue with the main model; retry after 30 seconds.");
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error("Julia request timed out")), this.config.timeoutMs);
+    const timer = setTimeout(() => controller.abort(new Error("Decision request timed out")), this.config.timeoutMs);
     const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     const start = performance.now();
     try {
-      const response = await this.fetcher(`${this.config.baseUrl}/systemone`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...input, model: this.config.model }),
-        signal: combined, redirect: "error",
-      });
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error(`Julia HTTP ${response.status}; check the model and /v1/systemone support`);
-      }
-      const raw = await readBoundedJson(response);
-      return parseResult(raw, input, this.config.model, Math.round(performance.now() - start));
+      const response = await this.provider.decide(input, combined);
+      return parseResult(response.raw, input, response.model, Math.round(performance.now() - start));
     } catch (error) {
       if (signal?.aborted) throw error;
       this.blockedUntil = Date.now() + 30_000;
-      throw new Error(`Julia unavailable or returned invalid data. Use the main model instead. ${error instanceof Error ? error.message : "Request failed"}`);
+      throw new Error(`Decision provider unavailable or returned invalid data. Use the main model instead. ${error instanceof Error ? error.message : "Request failed"}`);
     } finally {
       clearTimeout(timer);
     }

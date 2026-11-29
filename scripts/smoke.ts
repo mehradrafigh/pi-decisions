@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { JuliaClient, type DecisionInput } from "../src/client.ts";
+import { DecisionClient, type DecisionInput } from "../src/client.ts";
 
-const client = new JuliaClient();
+const client = new DecisionClient();
 const criteria = {
   billing: "Billing and payment disputes",
   shipping: "Shipping and delivery",

@@ -16,6 +16,15 @@ test("package has no third-party dependencies or installation hooks", async () =
   for (const hook of ["preinstall", "install", "postinstall", "prepare"]) assert.equal(pkg.scripts[hook], undefined);
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.deepEqual(pkg.pi.extensions, ["./src/extension.ts"]);
+  assert.ok(pkg.files.includes("config.example.json"));
+});
+
+test("config.json is packaged and contains the required provider settings", async () => {
+  const config = JSON.parse(await readFile(join(root, "config.example.json"), "utf8"));
+  assert.ok(["local", "openrouter"].includes(config.provider));
+  assert.equal(typeof config.baseUrl, "string");
+  assert.equal(typeof config.model, "string");
+  assert.equal(config.timeoutMs === undefined || Number.isInteger(config.timeoutMs), true);
 });
 
 test("runtime imports use only Node built-ins or local files after native type stripping", async () => {

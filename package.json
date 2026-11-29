@@ -1,12 +1,21 @@
 {
-  "name": "pi-julia",
-  "version": "0.3.0",
+  "name": "pi-decisions",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "Dependency-free, proactive local Julia decision-model extension for Pi",
+  "files": [
+    "config.example.json",
+    "src",
+    ".pi",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CONTRIBUTING.md"
+  ],
+  "description": "Dependency-free, proactive decision-model extension for Pi",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mehradrafigh/pi-julia.git"
+    "url": "https://github.com/mehradrafigh/pi-decisions.git"
   },
   "engines": {
     "node": ">=22.18"

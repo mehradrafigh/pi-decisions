@@ -1,4 +1,4 @@
-# Agent guidance for pi-julia
+# Agent guidance for pi-decisions
 
 ## Non-negotiable dependency policy
 
@@ -26,14 +26,14 @@ Only use erasable TypeScript syntax. Avoid enums, parameter properties and trans
 
 ## Project purpose and boundaries
 
-This is a native Pi extension exposing a local Julia decision model as `julia_ask`. The main agent should proactively choose Julia for useful finite-choice semantic subtasks while retaining coding, reasoning, action execution and verification.
+This is a native Pi extension exposing configurable local and OpenRouter decision models through `decide`. The main agent should proactively choose Julia for useful finite-choice semantic subtasks while retaining coding, reasoning, action execution and verification.
 
 - `src/client.ts`: bounded `/v1/systemone` transport, validation and cancellation.
-- `src/extension.ts`: plain JSON Schema, proactive tool guidance, lifecycle hooks and `/julia` commands.
+- `src/extension.ts`: plain JSON Schema, proactive tool guidance, lifecycle hooks and `/decisions` commands.
 - `src/output.ts`: opt-in failure triage, bounded/redacted excerpts, deterministic signals and advisory model classification.
 - `src/journal.ts`: validated metadata-only decision records, restored from the active session branch.
 - `src/usage.ts`: additive local inference token accounting.
-- `.pi/extensions/julia.ts`: project-local loader entry.
+- `.pi/extensions/decisions.ts`: project-local loader entry.
 - `test/`: offline Node built-in tests. No Julia server or Pi install needed.
 - `scripts/check-pi.ts`: explicit integration check against an existing Pi installation.
 - `scripts/smoke.ts`: live synthetic checks; requires the user's running Julia server.

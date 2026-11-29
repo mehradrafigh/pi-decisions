@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { JuliaClient, LIMITS, parseResult, readConfig, validateInput, type DecisionInput } from "../src/client.ts";
+import { DecisionClient, LIMITS, parseResult, readConfig as loadConfig, validateInput, type ConfigFile, type DecisionInput } from "../src/client.ts";
 
 const input: DecisionInput = {
   state: "Build fails with MODULE_NOT_FOUND.",
@@ -20,15 +20,32 @@ const raw = {
   usage: { input_tokens: 100, output_tokens: 0 },
 };
 const mockFetch = (fn: (url: string | URL | Request, init?: RequestInit) => Promise<Response>) => fn as typeof fetch;
+const localConfig: ConfigFile = { provider: "local", baseUrl: "http://127.0.0.1:6656/v1", model: "Julia-1-BF16", timeoutMs: 10_000 };
+function readConfig(env: NodeJS.ProcessEnv = {}) {
+  const provider = env.DECISIONS_PROVIDER === "openrouter" ? "openrouter" : "local";
+  return loadConfig(env, {
+    provider,
+    baseUrl: provider === "openrouter" ? (env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/alpha/decisions") : (env.DECISIONS_BASE_URL ?? localConfig.baseUrl),
+    model: env.DECISIONS_MODEL ?? (provider === "openrouter" ? (env.OPENROUTER_MODEL ?? "typesafe/jev-1.14") : localConfig.model),
+    timeoutMs: Number(env.DECISIONS_TIMEOUT_MS ?? localConfig.timeoutMs),
+    ...(provider === "openrouter" ? { apiKey: env.OPENROUTER_API_KEY ?? "test-key" } : {}),
+  });
+}
 
 test("configuration defaults to the observed loopback router and rejects remote/ambiguous destinations", () => {
-  assert.deepEqual(readConfig({}), { baseUrl: "http://127.0.0.1:6656/v1", model: "Julia-1-BF16", timeoutMs: 10_000 });
-  assert.equal(readConfig({ JULIA_BASE_URL: "http://[::1]:8080/v1/" }).baseUrl, "http://[::1]:8080/v1");
+  assert.deepEqual(readConfig({}), { provider: "local", baseUrl: "http://127.0.0.1:6656/v1", model: "Julia-1-BF16", timeoutMs: 10_000 });
+  assert.deepEqual(readConfig({ DECISIONS_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test-key", OPENROUTER_MODEL: "perplexity/decider-v1.3:free" }), {
+    provider: "openrouter", baseUrl: "https://openrouter.ai/api/alpha/decisions", model: "perplexity/decider-v1.3:free", timeoutMs: 10_000, apiKey: "test-key",
+  });
+  assert.equal(readConfig({ DECISIONS_BASE_URL: "http://[::1]:8080/v1/" }).baseUrl, "http://[::1]:8080/v1");
   for (const url of ["https://example.com/v1", "file:///v1", "http://user:pw@127.0.0.1/v1", "http://127.0.0.1/v1?target=remote", "http://127.0.0.1/v1#foo", "http://127.0.0.1/v1/chat/completions", "http://localhost:6656/v1"]) {
-    assert.throws(() => readConfig({ JULIA_BASE_URL: url }));
+    assert.throws(() => readConfig({ DECISIONS_BASE_URL: url }));
   }
-  for (const value of ["0", "-1", "abc", "Infinity", "120001"]) assert.throws(() => readConfig({ JULIA_TIMEOUT_MS: value }));
-  assert.throws(() => readConfig({ JULIA_MODEL: " " }));
+  for (const value of ["0", "-1", "abc", "Infinity", "120001"]) assert.throws(() => readConfig({ DECISIONS_TIMEOUT_MS: value }));
+  assert.throws(() => readConfig({ DECISIONS_MODEL: " " }));
+  assert.equal(loadConfig({ DECISIONS_PROVIDER: "openrouter", OPENROUTER_API_KEY: "key", DECISIONS_MODEL: "env/model" }, {
+    provider: "openrouter", baseUrl: "https://openrouter.ai/api/alpha/decisions", model: "file/model", apiKey: "key",
+  }).model, "file/model");
 });
 
 test("validates all three types and does not silently truncate input", () => {
@@ -82,7 +99,7 @@ test("rejects missing, inconsistent and malformed responses", () => {
     (v) => { v.answers.impact.score = 1; },
     (v) => { v.answers.impact.score = 3; },
     (v) => { v.usage.input_tokens = -1; },
-    (v) => { v.usage.output_tokens = 100; },
+    (v) => { v.usage.output_tokens = -1; },
   ];
   for (const mutate of mutations) {
     const value = structuredClone(raw);
@@ -92,7 +109,7 @@ test("rejects missing, inconsistent and malformed responses", () => {
 });
 
 test("posts to systemone with router model, cancellation and redirects disabled", async () => {
-  const client = new JuliaClient(readConfig({}), mockFetch(async (url, init) => {
+  const client = new DecisionClient(readConfig({}), mockFetch(async (url, init) => {
     assert.equal(url, "http://127.0.0.1:6656/v1/systemone");
     assert.equal(init?.method, "POST");
     assert.equal(init?.redirect, "error");
@@ -104,9 +121,22 @@ test("posts to systemone with router model, cancellation and redirects disabled"
   assert.equal(result.model, raw.model);
 });
 
+test("posts the documented structured request to OpenRouter with bearer authentication", async () => {
+  const config = readConfig({ DECISIONS_PROVIDER: "openrouter", OPENROUTER_API_KEY: "secret", OPENROUTER_MODEL: "typesafe/jev-1.14" });
+  const client = new DecisionClient(config, mockFetch(async (url, init) => {
+    assert.equal(url, "https://openrouter.ai/api/alpha/decisions");
+    assert.equal((init?.headers as Record<string, string>).Authorization, "Bearer secret");
+    assert.deepEqual(JSON.parse(init?.body as string), { ...input, model: "typesafe/jev-1.14" });
+    return Response.json({ ...raw, model: "typesafe/jev-1.14-20261014", usage: { input_tokens: 100, output_tokens: 74 } });
+  }));
+  const result = await client.decide(input);
+  assert.equal(result.model, "typesafe/jev-1.14-20261014");
+  assert.equal(result.usage.output_tokens, 74);
+});
+
 test("HTTP errors are explicit and consecutive calls cool down instead of spinning", async () => {
   let requests = 0;
-  const client = new JuliaClient(readConfig({}), mockFetch(async () => {
+  const client = new DecisionClient(readConfig({}), mockFetch(async () => {
     requests++;
     return new Response("Private server trace should not leak", { status: 503 });
   }));
@@ -117,28 +147,28 @@ test("HTTP errors are explicit and consecutive calls cool down instead of spinni
 
 test("rejects oversized and non-JSON responses", async () => {
   for (const body of ["not json", "x".repeat(LIMITS.responseBytes + 1)]) {
-    const client = new JuliaClient(readConfig({}), mockFetch(async () => new Response(body)));
+    const client = new DecisionClient(readConfig({}), mockFetch(async () => new Response(body)));
     await assert.rejects(client.decide(input), /invalid data/);
   }
 });
 
 test("invalid input does not call server or trip cooldown", async () => {
   let requests = 0;
-  const client = new JuliaClient(readConfig({}), mockFetch(async () => { requests++; return Response.json(raw); }));
+  const client = new DecisionClient(readConfig({}), mockFetch(async () => { requests++; return Response.json(raw); }));
   await assert.rejects(client.decide({ ...input, state: "" }));
   await client.decide(input);
   assert.equal(requests, 1);
 });
 
 test("already cancelled calls make no network request", async () => {
-  const client = new JuliaClient(readConfig({}), mockFetch(async () => { throw new Error("should not fetch"); }));
+  const client = new DecisionClient(readConfig({}), mockFetch(async () => { throw new Error("should not fetch"); }));
   await assert.rejects(client.decide(input, AbortSignal.abort()), { name: "AbortError" });
 });
 
 test("in-flight cancellation is propagated without marking the server unhealthy", async () => {
   const controller = new AbortController();
   let count = 0;
-  const client = new JuliaClient(readConfig({}), mockFetch(async (_url, init) => {
+  const client = new DecisionClient(readConfig({}), mockFetch(async (_url, init) => {
     if (++count === 2) return Response.json(raw);
     return new Promise((_resolve, reject) => {
       init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
@@ -151,7 +181,7 @@ test("in-flight cancellation is propagated without marking the server unhealthy"
 });
 
 test("request timeout is bounded and visible", async () => {
-  const client = new JuliaClient(readConfig({ JULIA_TIMEOUT_MS: "100" }), mockFetch(async (_url, init) => new Promise((_resolve, reject) => {
+  const client = new DecisionClient(readConfig({ DECISIONS_TIMEOUT_MS: "100" }), mockFetch(async (_url, init) => new Promise((_resolve, reject) => {
     init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
   })));
   await assert.rejects(client.decide(input), /timed out/);
