@@ -117,6 +117,8 @@ All extension settings are configured in `config.json`:
 
 There are no defaults for the provider, endpoint, model, or OpenRouter API key. A field present in `config.json` always wins. `readConfig` also accepts fallbacks (`DECISIONS_PROVIDER`, `DECISIONS_BASE_URL`, `OPENROUTER_BASE_URL`, `DECISIONS_MODEL`, `DECISIONS_TIMEOUT_MS`, `DECISIONS_OUTPUT_JUDGE`), which is how `scripts/smoke.ts` configures itself with no `config.json`; the extension itself loads `config.json` from its own directory and refuses to start without it.
 
+`/decisions config` opens an interactive settings modal over the same file: provider, timeout, and the output judge cycle through fixed values, while base URL and model accept typed input. Each change is validated with `readConfig` before an atomic write, so a rejected value leaves `config.json` untouched and the new client settings apply immediately. `apiKey` is not editable in the modal; set it in `config.json` directly.
+
 ## Basic usage
 
 Run normal Pi requests. The main model can call the `decide` tool when a bounded decision is useful:
@@ -154,6 +156,7 @@ The tool has no file, search, shell, or text-generation access. Gather evidence 
 |---|---|
 | `/decisions` or `/decisions status` | Show provider, model, counters, and configuration status without contacting the provider |
 | `/decisions check` | Run one synthetic live classification request |
+| `/decisions config` | Open the settings modal to change `config.json` without editing it by hand |
 | `/decisions on` / `/decisions off` | Enable or disable the tool and automatic judging for this session |
 | `/decisions output on` / `/decisions output off` | Enable or disable automatic failure-output judging |
 | `/decisions output` | Show output-judge state and its latest decision |

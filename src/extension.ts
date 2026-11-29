@@ -1,9 +1,8 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DecisionClient, LIMITS, readConfig, type ConfigFile, type DecisionInput } from "./client.ts";
 import { modelVerdict, outputNotice, prepareOutput, type OutputVerdict } from "./output.ts";
 import { askRecord, outputRecord, parseRecord, recordsFromBranch, summarizeRecord, JOURNAL_CAP, JOURNAL_TYPE, type DecisionRecord } from "./journal.ts";
+import { CONFIG_PATH, ON_OFF, PROVIDER_VALUES, TIMEOUT_VALUES, applySetting, readConfigFile, saveConfigFile } from "./settings.ts";
 import { withLocalUsage } from "./usage.ts";
 
 // Pi accepts ordinary JSON Schema. No schema builder or runtime dependency is needed.
@@ -117,16 +116,6 @@ export const GUIDELINES = [
   "Use deterministic tools for exact matches, counting, arithmetic and local verification rather than decide. Do not invent extra decisions just to use decide. If decide errors, disagrees with evidence, shows position-sensitive behavior, or cannot represent the task, continue with the main model instead of repeatedly retrying or asking the user to route the task.",
 ];
 
-function loadConfigFile(): ConfigFile {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(fileURLToPath(new URL("../config.json", import.meta.url)), "utf8"));
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("config.json must contain an object");
-    return parsed as ConfigFile;
-  } catch (error) {
-    throw new Error(`Could not load pi-decisions config.json: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
 export const SMOKE_INPUT: DecisionInput = {
   state: "Customer reports being charged twice for the same order and requests a refund.",
   questions: {
@@ -143,9 +132,67 @@ export function resolveOutputJudge(env: NodeJS.ProcessEnv, file: ConfigFile): st
   return env.DECISIONS_OUTPUT_JUDGE ?? (file.outputJudge === true ? "1" : "0");
 }
 
+const SETTINGS_HINT = "Type to search · enter/space to change · escape to close";
+
+/** Text settings open a submenu input; the rest cycle through fixed values. */
+async function openSettings(
+  ctx: ExtensionCommandContext,
+  file: () => ConfigFile,
+  save: (id: string, value: string) => boolean,
+): Promise<void> {
+  if (ctx.mode !== "tui") { ctx.ui.notify("The settings modal needs interactive mode; edit config.json instead.", "warning"); return; }
+  const [{ SettingsList, Input, truncateToWidth }, { getSettingsListTheme }] = await Promise.all([
+    import("@earendil-works/pi-tui"),
+    import("@earendil-works/pi-coding-agent"),
+  ]);
+  const text = (key: "baseUrl" | "model") => (current: string, done: (value?: string) => void) => {
+    const input = new Input({ prompt: `${key}: ` });
+    input.focused = true;
+    input.setValue(current);
+    input.onSubmit = (value: string) => done(value.trim());
+    input.onEscape = () => done();
+    return input;
+  };
+  await ctx.ui.custom<void>((tui, theme, _keybindings, close) => {
+    const items = () => {
+      const config = file();
+      return [
+        { id: "provider", label: "Provider", description: "local = loopback System One server, openrouter = hosted Decisions API", currentValue: config.provider, values: PROVIDER_VALUES },
+        { id: "baseUrl", label: "Base URL", description: "Endpoint root; must stay loopback /v1 for local or openrouter.ai/api/alpha/decisions", currentValue: config.baseUrl, submenu: text("baseUrl") },
+        { id: "model", label: "Model", description: "Model ID sent with every bounded request", currentValue: config.model, submenu: text("model") },
+        { id: "timeoutMs", label: "Timeout (ms)", description: "Per-request timeout; 100-120000", currentValue: String(config.timeoutMs ?? 10_000), values: TIMEOUT_VALUES },
+        { id: "outputJudge", label: "Automatic output judging", description: "Opt-in advisory triage of bash/codemode failures; never reruns anything", currentValue: config.outputJudge === true ? "on" : "off", values: ON_OFF },
+      ];
+    };
+    let previous: Record<string, string> = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
+    const list: InstanceType<typeof SettingsList> = new SettingsList(
+      items(),
+      10,
+      getSettingsListTheme(),
+      (id, value) => { if (!save(id, value)) list.updateValue(id, previous[id] ?? value); else previous[id] = value; },
+      () => close(),
+      { enableSearch: true },
+    );
+    return {
+      render(width: number) {
+        return [
+          theme.fg("accent", "Pi Decisions"),
+          "",
+          ...list.render(width),
+          "",
+          theme.fg("dim", SETTINGS_HINT),
+          theme.fg("dim", `Config: ${CONFIG_PATH}`),
+        ].map((line) => truncateToWidth(line, width));
+      },
+      invalidate: () => list.invalidate(),
+      handleInput(data: string) { list.handleInput(data); tui.requestRender(); },
+    };
+  }, { overlay: true, overlayOptions: { anchor: "center", width: 86, maxHeight: "85%", margin: 1 } });
+}
+
 export default function decisionsExtension(pi: ExtensionAPI) {
-  const configFile = loadConfigFile();
-  const client = new DecisionClient(readConfig(process.env, configFile));
+  let configFile = readConfigFile();
+  let client = new DecisionClient(readConfig(process.env, configFile));
   const initialOutput = resolveOutputJudge(process.env, configFile);
   if (!["0", "1"].includes(initialOutput)) throw new Error("DECISIONS_OUTPUT_JUDGE must be 0 or 1");
   let enabled = true;
@@ -279,10 +326,28 @@ export default function decisionsExtension(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("decisions", {
-    description: "Decisions: status | check | on | off | output [on|off] | last | log",
+    description: "Decisions: status | config | check | on | off | output [on|off] | last | log",
     handler: async (args, ctx) => {
       const action = args.trim() || "status";
-      if (action === "output on" || action === "output off") {
+      if (action === "config") {
+        await openSettings(ctx, () => configFile, (id, value) => {
+          try {
+            const next = applySetting(configFile, id, value);
+            saveConfigFile(next);
+            configFile = next;
+            client = new DecisionClient(readConfig(process.env, configFile));
+            const judge = resolveOutputJudge(process.env, configFile);
+            if (!["0", "1"].includes(judge)) throw new Error("DECISIONS_OUTPUT_JUDGE must be 0 or 1");
+            outputEnabled = judge === "1";
+            resetOutputScope();
+            status(ctx);
+            return true;
+          } catch (error) {
+            report(ctx, error instanceof Error ? error.message : String(error), true);
+            return false;
+          }
+        });
+      } else if (action === "output on" || action === "output off") {
         outputEnabled = action === "output on";
         resetOutputScope();
         status(ctx);
@@ -312,7 +377,7 @@ export default function decisionsExtension(pi: ExtensionAPI) {
           report(ctx, error instanceof Error ? error.message : String(error), true);
         }
       } else {
-        report(ctx, "Usage: /decisions [status|check|on|off|output [on|off]|last|log]", true);
+        report(ctx, "Usage: /decisions [status|config|check|on|off|output [on|off]|last|log]", true);
       }
     },
   });
