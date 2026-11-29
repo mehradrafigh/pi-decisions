@@ -136,7 +136,7 @@ export function resolveOutputJudge(env: NodeJS.ProcessEnv, file: ConfigFile): st
 async function openSettings(
   ctx: ExtensionCommandContext,
   file: () => ConfigFile,
-  save: (id: string, value: string) => boolean,
+  save: (next: ConfigFile) => boolean,
 ): Promise<void> {
   if (ctx.mode !== "tui") { ctx.ui.notify("The settings modal needs interactive mode; edit config.json instead.", "warning"); return; }
   const [{ SettingsList, Input, truncateToWidth, visibleWidth }, { getSettingsListTheme, keyHint }] = await Promise.all([
@@ -148,7 +148,7 @@ async function openSettings(
     // Pi places the hardware cursor only for a component that reports focus, so the submenu input follows ours.
     let focused = false;
     let submenuInput: InstanceType<typeof Input> | undefined;
-    const text = (key: "baseUrl" | "model") => (current: string, done: (value?: string) => void) => {
+    const text = (key: "baseUrl" | "model" | "apiKey") => (current: string, done: (value?: string) => void) => {
       const input = new Input({ prompt: `${key}: ` });
       input.focused = focused;
       submenuInput = input;
@@ -157,33 +157,72 @@ async function openSettings(
       input.onEscape = () => { submenuInput = undefined; done(); };
       return input;
     };
-    const hint = `${theme.fg("dim", "←/→ tabs · Type to search · ")}${keyHint("tui.select.confirm", "change")} · ${keyHint("tui.select.cancel", "close")}`;
+    const hint = `${keyHint("tui.select.confirm", "change")} · ${keyHint("tui.select.cancel", "close")}`;
+    const secretText = (current: string, done: (value?: string) => void) => {
+      const input = new Input({ prompt: "apiKey: " });
+      input.focused = focused;
+      submenuInput = input;
+      input.setValue(current);
+      input.onSubmit = (value: string) => { submenuInput = undefined; done(value.trim()); };
+      input.onEscape = () => { submenuInput = undefined; done(); };
+      return {
+        get focused() { return input.focused; },
+        set focused(value: boolean) { input.focused = value; },
+        render(width: number) {
+          const masked = "•".repeat(input.getValue().length);
+          return [truncateToWidth(`apiKey: ${masked}`, width, "", true)];
+        },
+        handleInput(data: string) { input.handleInput(data); },
+        invalidate() { input.invalidate(); },
+      };
+    };
+    let draft = { ...file() };
     const items = () => {
-      const config = file();
+      const config = draft;
+      const secret = (_current: string, done: (value?: string) => void) => secretText(config.apiKey ?? "", done);
       return [
         { id: "provider", label: "Provider", description: "local = loopback System One server, openrouter = hosted Decisions API", currentValue: config.provider, values: PROVIDER_VALUES },
         { id: "baseUrl", label: "Base URL", description: "Endpoint root; must stay loopback /v1 for local or openrouter.ai/api/alpha/decisions", currentValue: config.baseUrl, submenu: text("baseUrl") },
         { id: "model", label: "Model", description: "Model ID sent with every bounded request", currentValue: config.model, submenu: text("model") },
+        { id: "apiKey", label: "OpenRouter API key", description: "Required for OpenRouter; stored in config.json with mode 0600", currentValue: config.apiKey ? "configured" : "not set", submenu: secret },
         { id: "timeoutMs", label: "Timeout (ms)", description: "Per-request timeout; 100-120000", currentValue: String(config.timeoutMs ?? 10_000), values: TIMEOUT_VALUES },
         { id: "outputJudge", label: "Automatic output judging", description: "Opt-in advisory triage of bash/codemode failures; never reruns anything", currentValue: config.outputJudge === true ? "on" : "off", values: ON_OFF },
       ];
     };
     let previous: Record<string, string> = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
+    const syncLists = () => {
+      for (const item of items()) for (const list of lists) list.updateValue(item.id, item.currentValue);
+    };
     const tabDefinitions = [
-      { label: "Connection", ids: ["provider", "baseUrl", "model", "timeoutMs"] },
-      { label: "Behavior", ids: ["outputJudge"] },
+      { label: "Settings", ids: ["provider", "baseUrl", "model", "apiKey", "timeoutMs", "outputJudge"] },
     ];
     let activeTab = 0;
     const lists = tabDefinitions.map((tab) => new SettingsList(
       items().filter((item) => tab.ids.includes(item.id)),
-      10,
+      Math.min(Math.max(tab.ids.length + 2, 6), 18),
       getSettingsListTheme(),
       (id, value) => {
-        if (!save(id, value)) lists[activeTab].updateValue(id, previous[id] ?? value);
-        else previous[id] = value;
+        const next = applySetting(draft, id, value);
+        draft = next;
+        // OpenRouter can be staged in the modal until its required credential is entered;
+        // do not turn an ordinary provider selection into a warning notification.
+        if (next.provider === "openrouter" && !next.apiKey) {
+          previous = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
+          syncLists();
+          return;
+        }
+        if (!save(next)) {
+          // Keep the draft so a provider can be selected before its API key is entered.
+          // The visible setting is restored, but the pending provider remains available
+          // when the user edits the next field.
+          lists[activeTab].updateValue(id, previous[id] ?? value);
+        } else {
+          previous = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
+          syncLists();
+        }
       },
       () => close(),
-      { enableSearch: true },
+      { enableSearch: false },
     ));
     const activeList = () => lists[activeTab];
     const border = (text: string) => theme.fg("borderMuted", text);
@@ -191,12 +230,6 @@ async function openSettings(
       const innerWidth = Math.max(0, width - 2);
       const rendered = truncateToWidth(` ${content}`, innerWidth, "", true);
       return `${border("│")}${rendered}${" ".repeat(Math.max(0, innerWidth - visibleWidth(rendered)))}${border("│")}`;
-    };
-    const tabLine = (width: number) => {
-      const tabs = tabDefinitions.map((tab, index) => index === activeTab
-        ? theme.fg("accent", `[ ${tab.label} ]`)
-        : theme.fg("muted", `  ${tab.label}  `)).join("");
-      return frameLine(tabs, width);
     };
     return {
       get focused() { return focused; },
@@ -206,11 +239,9 @@ async function openSettings(
         const titleText = " Pi Decisions ";
         const title = theme.fg("accent", theme.bold(titleText));
         const top = `${border("╭")}${truncateToWidth(title, innerWidth, "", true)}${border("─".repeat(Math.max(0, innerWidth - titleText.length)))}${border("╮")}`;
-        const bottomHelp = `${hint}  ·  ${theme.fg("dim", `Config: ${configPath()}`)}`;
+        const bottomHelp = theme.fg("dim", `Config: ${configPath()}`);
         const lines = [
           top,
-          frameLine("", width),
-          tabLine(width),
           frameLine("", width),
           ...activeList().render(innerWidth).map((line) => frameLine(line, width)),
           frameLine("", width),
@@ -220,11 +251,7 @@ async function openSettings(
         return lines.map((line) => truncateToWidth(line, width, "", true));
       },
       invalidate: () => lists.forEach((list) => list.invalidate()),
-      handleInput(data: string) {
-        if (data === String.fromCharCode(27) + "[D") { activeTab = Math.max(0, activeTab - 1); tui.requestRender(); return; }
-        if (data === String.fromCharCode(27) + "[C") { activeTab = Math.min(lists.length - 1, activeTab + 1); tui.requestRender(); return; }
-        activeList().handleInput(data); tui.requestRender();
-      },
+      handleInput(data: string) { activeList().handleInput(data); tui.requestRender(); },
     };
   }, { overlay: true, overlayOptions: { anchor: "center", width: 86, maxHeight: "85%", margin: 1 }, blocked: { kind: "question", message: "Pi Decisions settings" } });
 }
@@ -379,9 +406,8 @@ export default function decisionsExtension(pi: ExtensionAPI) {
     handler: async (args, ctx) => {
       const action = args.trim() || "status";
       if (action === "config") {
-        await openSettings(ctx, () => configFile, (id, value) => {
+        await openSettings(ctx, () => configFile, (next) => {
           try {
-            const next = applySetting(configFile, id, value);
             saveConfigFile(next);
             configFile = next;
             client = new DecisionClient(readConfig(process.env, configFile));

@@ -67,6 +67,7 @@ export function applySetting(file: ConfigFile, id: string, value: string): Confi
     }
     case "baseUrl": return { ...file, baseUrl: value };
     case "model": return { ...file, model: value };
+    case "apiKey": return value ? { ...file, apiKey: value } : { ...file, apiKey: undefined };
     case "timeoutMs": return Number(value) > 0 ? { ...file, timeoutMs: Number(value) } : file;
     case "outputJudge": return { ...file, outputJudge: value === "on" };
     default: return file;
