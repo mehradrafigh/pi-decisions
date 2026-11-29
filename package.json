@@ -1,6 +1,6 @@
 {
-  "name": "pi-decisions",
-  "version": "0.5.1",
+  "name": "@mehradrafigh/pi-decisions",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "files": [
@@ -13,17 +13,61 @@
     "CONTRIBUTING.md"
   ],
   "description": "Dependency-free, proactive decision-model extension for Pi",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-extension",
+    "pi-coding-agent",
+    "coding-agent",
+    "decision-model",
+    "decisions",
+    "finite-choice",
+    "classification",
+    "semantic-classification",
+    "routing",
+    "ranking",
+    "rubric-scoring",
+    "triage",
+    "relevance-filtering",
+    "advisory",
+    "local-inference",
+    "systemone",
+    "llama-cpp",
+    "openrouter",
+    "extension"
+  ],
+  "author": "mehradrafigh",
+  "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mehradrafigh/pi-decisions.git"
+    "url": "git+https://github.com/mehradrafigh/pi-decisions.git"
   },
+  "bugs": {
+    "url": "https://github.com/mehradrafigh/pi-decisions/issues"
+  },
+  "homepage": "https://github.com/mehradrafigh/pi-decisions#readme",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=26"
   },
   "pi": {
     "extensions": [
       "./src/extension.ts"
     ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.7.0",
+    "@earendil-works/pi-tui": "^1.7.0"
+  },
+  "peerDependenciesMeta": {
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "check": "node scripts/check.ts",

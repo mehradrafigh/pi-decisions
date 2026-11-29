@@ -11,47 +11,38 @@ The decision model handles bounded classification, routing, relevance checks, an
 
 Pi requires a version **greater than 1.5**.
 
-Install the extension using your normal Pi extension installation method, or clone/copy this repository as an extension package under:
+Install the extension using your normal Pi extension installation method (`pi install https://github.com/mehradrafigh/pi-decisions`), or clone/copy this repository as an extension package under `~/.pi/agent/extensions/pi-decisions/`.
+
+### Configuration location
+
+The extension reads its configuration from the Pi agent directory, **not** from inside the package:
 
 ```text
-~/.pi/agent/extensions/pi-decisions/
+${PI_CODING_AGENT_DIR:-~/.pi/agent}/extensions/pi-decisions/config.json
 ```
 
-The installed package should contain:
+This matters for git and npm installs: Pi reconciles those packages with `git clean -fdx`, so a config file inside the checkout is deleted on every `pi update --extensions`. Keeping it in the agent directory survives updates. `--agent-dir`/`PI_CODING_AGENT_DIR` are respected, and the path can be relocated without editing code.
 
-```text
-pi-decisions/
-├── config.example.json
-├── config.json                 # created locally; not committed
-├── package.json
-├── src/
-└── .pi/extensions/decisions.ts
-```
+No configuration step is required to start. With no config file the extension loads on built-in local defaults (`http://127.0.0.1:6656/v1`) and says so once per session with the exact path. Recommended setup:
 
-After installation:
-
-1. Copy the example configuration:
+1. Run `/decisions config` and adjust provider, base URL, and model in the modal, or write the file by hand:
 
    ```sh
-   cp config.example.json config.json
-   chmod 600 config.json
+   mkdir -p "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/pi-decisions"
+   cp config.example.json "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/pi-decisions/config.json"
+   chmod 600 "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/pi-decisions/config.json"
    ```
 
-2. Edit `config.json` for the provider you want to use.
-3. Start or reload Pi with `/reload`.
-4. Run `/decisions check` to test connectivity.
+2. Start or reload Pi with `/reload`.
+3. Run `/decisions check` to test connectivity.
 
 If Pi is already running in the project, accept the project-trust prompt when appropriate. The extension does not change Pi's global provider, main model, or settings.
 
 ### Packaging configuration
 
-`config.json` is intentionally a local runtime file and must not contain a value committed to the repository. The public package includes `config.example.json`. An installer that wants to provide a ready-to-edit configuration should copy:
+`config.json` is intentionally a local runtime file and must not contain a value committed to the repository. The public package includes `config.example.json` as a template and a built-in copy of those defaults in `src/settings.ts`; the example file is documentation and is never read at runtime.
 
-```text
-config.example.json → config.json
-```
-
-rather than asking users to edit a tracked file. Missing or malformed `config.json` causes the extension to fail clearly instead of silently selecting an unexpected provider.
+A missing `config.json` is not an error: the extension starts on the built-in local defaults and announces it once per session. A **malformed** `config.json` still fails loudly with the file path, because silently substituting a different provider would hide a broken configuration. Delete the file to return to the defaults.
 
 ## Providers
 
@@ -91,7 +82,7 @@ Use this for OpenRouter decision models. A local llama.cpp server is not require
 The API key is configured in `config.json`, not in the repository or a prompt. Protect the file with restrictive permissions:
 
 ```sh
-chmod 600 config.json
+chmod 600 "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions/pi-decisions/config.json"
 ```
 
 Discover current Decisions model IDs with:
@@ -115,9 +106,9 @@ All extension settings are configured in `config.json`:
 | `timeoutMs` | no | Request timeout; defaults to `10000` and must be 100–120000 |
 | `outputJudge` | no | Must be a JSON boolean. `true` enables the opt-in automatic output judge at startup; any other type is a configuration error, so `"false"` cannot silently enable it. |
 
-There are no defaults for the provider, endpoint, model, or OpenRouter API key. A field present in `config.json` always wins. `readConfig` also accepts fallbacks (`DECISIONS_PROVIDER`, `DECISIONS_BASE_URL`, `OPENROUTER_BASE_URL`, `DECISIONS_MODEL`, `DECISIONS_TIMEOUT_MS`, `DECISIONS_OUTPUT_JUDGE`), which is how `scripts/smoke.ts` configures itself with no `config.json`; the extension itself loads `config.json` from its own directory and refuses to start without it.
+There is no default OpenRouter API key: that provider requires one in `config.json`. When no `config.json` exists, the provider, endpoint, and model fall back to the built-in local defaults. When a file exists, a field present in it always wins; the env fallbacks (`DECISIONS_PROVIDER`, `DECISIONS_BASE_URL`, `OPENROUTER_BASE_URL`, `DECISIONS_MODEL`, `DECISIONS_TIMEOUT_MS`, `DECISIONS_OUTPUT_JUDGE`) apply only to fields the file omits, which is also how `scripts/smoke.ts` configures itself without a config file. The extension reads `config.json` from the agent directory shown above, so it survives package updates.
 
-`/decisions config` opens an interactive settings modal over the same file: provider, timeout, and the output judge cycle through fixed values, while base URL and model accept typed input. Each change is validated with `readConfig` before an atomic write, so a rejected value leaves `config.json` untouched and the new client settings apply immediately. The modal reports Pi as blocked while it waits for input and labels its hints with your configured `tui.select.*` keys. `apiKey` is not editable in the modal; set it in `config.json` directly.
+`/decisions config` opens an interactive settings modal over the same file: provider, timeout, and the output judge cycle through fixed values, while base URL and model accept typed input. Each change is validated with `readConfig` before an atomic write, so a rejected value leaves `config.json` untouched and the new client settings apply immediately. The modal reports Pi as blocked while it waits for input and labels its hints with your configured `tui.select.*` keys. `apiKey` is not editable in the modal; set it in `config.json` directly. Saves create the file (and its directory) when it does not exist yet, with mode `0600`.
 
 ## Basic usage
 
@@ -221,7 +212,7 @@ The journal follows the active session branch, retains up to 100 valid records i
 
 ## Development and verification
 
-Node.js 22.18 or newer is required. No installation step or third-party dependency is needed.
+Node.js **26 or newer** is required (`package.json` declares `engines.node >= 26`). No installation step or third-party dependency is needed.
 
 ```sh
 npm run check      # Node syntax validation; not static typechecking

@@ -42,7 +42,7 @@ Do not replace the user's main model, change global Pi settings, launch servers,
 
 ## Decision-model safety and correctness
 
-- The configured decision model (a local Julia-1 server or a hosted OpenRouter decisions model) is **not** a chat-completion or code-generation model. Provider, endpoint and model ID come from `config.json`; the local provider posts to `/v1/systemone`.
+- The configured decision model (a local Julia-1 server or a hosted OpenRouter decisions model) is **not** a chat-completion or code-generation model. Provider, endpoint and model ID come from `$PI_CODING_AGENT_DIR/extensions/pi-decisions/config.json` (default `~/.pi/agent/extensions/pi-decisions/config.json`), never from inside the package checkout: Pi runs `git clean -fdx` on git/npm packages during updates, which deletes an in-package config. A missing file starts on the built-in local defaults with a one-time notice; a malformed file still fails loudly. The local provider posts to `/v1/systemone`.
 - Preserve `choice`, `score` and `noul` semantics: `noul` is P(true); `score` is an expected zero-based rubric index, not a Boolean, confidence or necessarily an integer.
 - Treat probabilities/confidence as uncalibrated advisory signals, not proof. Check consequential results against original evidence.
 - The decision model must not grant permission, authorize actions, certify tests/security, or suppress evidence on its own. Action policies and user authorization remain separate from classification.

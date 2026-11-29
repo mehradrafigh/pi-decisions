@@ -10,13 +10,33 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 
 test("package has no third-party dependencies or installation hooks", async () => {
   const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "bundledDependencies"]) {
+  for (const field of ["dependencies", "devDependencies", "optionalDependencies", "bundledDependencies"]) {
     assert.equal(Object.keys(pkg[field] ?? {}).length, 0, `${field} requires explicit user approval`);
   }
   for (const hook of ["preinstall", "install", "postinstall", "prepare"]) assert.equal(pkg.scripts[hook], undefined);
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.deepEqual(pkg.pi.extensions, ["./src/extension.ts"]);
   assert.ok(pkg.files.includes("config.example.json"));
+});
+
+test("only the host packages are peers, declared optional so installs never fetch them", async () => {
+  const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const peers = Object.keys(pkg.peerDependencies ?? {}).sort();
+  assert.deepEqual(peers, ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"]);
+  for (const peer of peers) {
+    assert.match(pkg.peerDependencies[peer], /^\^\d+\.\d+\.\d+$/, `${peer} needs a caret range`);
+    assert.equal(pkg.peerDependenciesMeta?.[peer]?.optional, true, `${peer} must stay optional`);
+  }
+});
+
+test("package metadata points at this repository, not a copied one", async () => {
+  const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const slug = /github\.com[/:]([^/]+\/[^/#]+?)(?:\.git)?$/.exec(pkg.repository.url)?.[1];
+  assert.ok(slug, "repository.url must be a GitHub URL");
+  assert.equal(pkg.repository.type, "git");
+  assert.ok(pkg.bugs.url.includes(`github.com/${slug}/issues`), "bugs.url must match repository.url");
+  assert.ok(pkg.homepage.startsWith(`https://github.com/${slug}#`), "homepage must match repository.url");
+  assert.equal(typeof pkg.author, "string");
 });
 
 test("config.json is packaged and contains the required provider settings", async () => {
@@ -59,4 +79,10 @@ test("plain JSON Schema retains required fields, question types and strict bound
   assert.equal(variants.anyOf[0].properties.criteria.maxProperties, 20);
   assert.equal(variants.anyOf[1].properties.criteria.maxItems, 10);
   assert.deepEqual(variants.anyOf[2].required, ["type", "instructions"]);
+});
+
+test("declares the required Node floor and the public npm publish scope", async () => {
+  const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  assert.equal(pkg.engines.node, ">=26");
+  assert.equal(pkg.publishConfig.access, "public");
 });

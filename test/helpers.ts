@@ -1,7 +1,21 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import decisionsExtension from "../src/extension.ts";
+import { DEFAULT_CONFIG } from "../src/settings.ts";
 
-export function harness(output = false) {
+/** Seeded so tests never read, write, or depend on the developer's real ~/.pi/agent. */
+export function agentDir(config = true): string {
+  const dir = mkdtempSync(join(tmpdir(), "decisions-agent-"));
+  if (config) {
+    mkdirSync(join(dir, "extensions", "pi-decisions"), { recursive: true });
+    writeFileSync(join(dir, "extensions", "pi-decisions", "config.json"), `${JSON.stringify(DEFAULT_CONFIG, null, 2)}\n`);
+  }
+  return dir;
+}
+
+export function harness(output = false, config = true) {
   const tools = new Map<string, any>();
   const commands = new Map<string, any>();
   const handlers = new Map<string, any>();
@@ -25,6 +39,8 @@ export function harness(output = false) {
   const previous = process.env.DECISIONS_OUTPUT_JUDGE;
   try {
     process.env.DECISIONS_OUTPUT_JUDGE = output ? "1" : "0";
+    // Stays set for the harness lifetime: /decisions config resolves the path on save.
+    process.env.PI_CODING_AGENT_DIR = agentDir(config);
     decisionsExtension(api as unknown as ExtensionAPI);
   } finally {
     if (previous === undefined) delete process.env.DECISIONS_OUTPUT_JUDGE;

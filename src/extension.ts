@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@e
 import { DecisionClient, LIMITS, readConfig, type ConfigFile, type DecisionInput } from "./client.ts";
 import { modelVerdict, outputNotice, prepareOutput, type OutputVerdict } from "./output.ts";
 import { askRecord, outputRecord, parseRecord, recordsFromBranch, summarizeRecord, JOURNAL_CAP, JOURNAL_TYPE, type DecisionRecord } from "./journal.ts";
-import { CONFIG_PATH, ON_OFF, PROVIDER_VALUES, TIMEOUT_VALUES, applySetting, readConfigFile, saveConfigFile } from "./settings.ts";
+import { ON_OFF, PROVIDER_VALUES, TIMEOUT_VALUES, applySetting, configExists, configPath, readConfigFile, saveConfigFile } from "./settings.ts";
 import { withLocalUsage } from "./usage.ts";
 
 // Pi accepts ordinary JSON Schema. No schema builder or runtime dependency is needed.
@@ -187,7 +187,7 @@ async function openSettings(
           ...list.render(width),
           "",
           hint,
-          theme.fg("dim", `Config: ${CONFIG_PATH}`),
+          theme.fg("dim", `Config: ${configPath()}`),
         ].map((line) => truncateToWidth(line, width));
       },
       invalidate: () => list.invalidate(),
@@ -197,11 +197,13 @@ async function openSettings(
 }
 
 export default function decisionsExtension(pi: ExtensionAPI) {
-  let configFile = readConfigFile();
+  const configFilePath = configPath();
+  let configFile = readConfigFile(configFilePath);
   let client = new DecisionClient(readConfig(process.env, configFile));
   const initialOutput = resolveOutputJudge(process.env, configFile);
   if (!["0", "1"].includes(initialOutput)) throw new Error("DECISIONS_OUTPUT_JUDGE must be 0 or 1");
   let enabled = true;
+  let configNoticed = false;
   let outputEnabled = initialOutput === "1";
   let calls = 0;
   let failures = 0;
@@ -247,7 +249,15 @@ export default function decisionsExtension(pi: ExtensionAPI) {
     status(ctx);
   }
 
-  pi.on("session_start", (_event, ctx) => restore(ctx));
+  // With no config file the extension starts on built-in loopback defaults instead of failing to load;
+  // say so once, with the path, so the file stays discoverable and editable.
+  function noticeMissingConfig(ctx: ExtensionContext) {
+    if (configNoticed || configExists(configFilePath)) return;
+    configNoticed = true;
+    report(ctx, `No pi-decisions config at ${configFilePath}; using built-in local defaults (http://127.0.0.1:6656/v1). Run /decisions config to create it.`);
+  }
+
+  pi.on("session_start", (_event, ctx) => { restore(ctx); noticeMissingConfig(ctx); });
   pi.on("session_tree", (_event, ctx) => restore(ctx));
   pi.on("session_shutdown", (_event, ctx) => {
     sessionScope.abort();
@@ -372,7 +382,7 @@ export default function decisionsExtension(pi: ExtensionAPI) {
         status(ctx);
         report(ctx, `Decision model ${enabled ? "enabled for proactive use" : "disabled"} in this session.`);
       } else if (action === "status") {
-        report(ctx, `Decision model: ${enabled ? "enabled" : "disabled"}\nProvider: ${client.config.provider}\nModel: ${client.config.model}\nEndpoint: ${client.config.baseUrl}${client.config.provider === "local" ? "/systemone" : ""}\nTimeout: ${client.config.timeoutMs}ms\nSuccessful tool calls: ${calls}; errors: ${failures}\nOutput judge: ${enabled && outputEnabled ? "on" : "off"}; judged: ${judged}; active-branch history: ${records.length}/${JOURNAL_CAP}\n${lastMs === undefined ? "Not called yet; connection is not checked at startup." : `Last tool call: ${lastMs}ms`}\nUse /decisions check for a synthetic live test.`);
+        report(ctx, `Decision model: ${enabled ? "enabled" : "disabled"}\nConfig: ${configFilePath}${configExists(configFilePath) ? "" : " (missing; built-in local defaults)"}\nProvider: ${client.config.provider}\nModel: ${client.config.model}\nEndpoint: ${client.config.baseUrl}${client.config.provider === "local" ? "/systemone" : ""}\nTimeout: ${client.config.timeoutMs}ms\nSuccessful tool calls: ${calls}; errors: ${failures}\nOutput judge: ${enabled && outputEnabled ? "on" : "off"}; judged: ${judged}; active-branch history: ${records.length}/${JOURNAL_CAP}\n${lastMs === undefined ? "Not called yet; connection is not checked at startup." : `Last tool call: ${lastMs}ms`}\nUse /decisions check for a synthetic live test.`);
       } else if (action === "check") {
         try {
           const result = await client.decide(SMOKE_INPUT, ctx.signal);

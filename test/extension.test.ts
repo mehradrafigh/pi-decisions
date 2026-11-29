@@ -84,3 +84,14 @@ test("returns visible tool data, raw details and zero-cost local usage; exposes 
     globalThis.fetch = original;
   }
 });
+
+test("a missing config file loads on local defaults and says so once, with the path", async () => {
+  const h = harness(false, false); // no config.json in a fresh agent dir
+  await h.handlers.get("session_start")({}, h.ctx);
+  await h.handlers.get("session_start")({}, h.ctx); // Re-navigating a branch must not repeat it.
+  const missing = h.notices.filter((notice) => notice.includes("No pi-decisions config at"));
+  assert.equal(missing.length, 1);
+  assert.match(missing[0]!, /extensions[/\\]pi-decisions[/\\]config\.json/);
+  assert.match(missing[0]!, /built-in local defaults/);
+  assert.equal(h.tools.size, 1);
+});
