@@ -26,7 +26,7 @@ Only use erasable TypeScript syntax. Avoid enums, parameter properties and trans
 
 ## Project purpose and boundaries
 
-This is a native Pi extension exposing configurable local and OpenRouter decision models through `decide`. The main agent should proactively choose Julia for useful finite-choice semantic subtasks while retaining coding, reasoning, action execution and verification.
+This is a native Pi extension exposing configurable local and OpenRouter decision models through `decide`. The main agent should proactively choose decide for useful finite-choice semantic subtasks while retaining coding, reasoning, action execution and verification.
 
 - `src/client.ts`: bounded `/v1/systemone` transport, validation and cancellation.
 - `src/extension.ts`: plain JSON Schema, proactive tool guidance, lifecycle hooks and `/decisions` commands.
@@ -34,22 +34,22 @@ This is a native Pi extension exposing configurable local and OpenRouter decisio
 - `src/journal.ts`: validated metadata-only decision records, restored from the active session branch.
 - `src/usage.ts`: additive local inference token accounting.
 - `.pi/extensions/decisions.ts`: project-local loader entry.
-- `test/`: offline Node built-in tests. No Julia server or Pi install needed.
+- `test/`: offline Node built-in tests. No decision server or Pi install needed.
 - `scripts/check-pi.ts`: explicit integration check against an existing Pi installation.
-- `scripts/smoke.ts`: live synthetic checks; requires the user's running Julia server.
+- `scripts/smoke.ts`: live synthetic checks; requires the user's running decision server.
 
 Do not replace the user's main model, change global Pi settings, launch servers, download models, or add automatic prompt/log uploads without authorization. Keep the extension generic: domain-specific automation (such as babysitting CI and bounded reruns) belongs in the relevant workflow/skill unless the user requests integration here.
 
 ## Decision-model safety and correctness
 
-- Julia-1 is a decision model, **not** a chat-completion or code-generation model. Use `POST /v1/systemone` with the configured model ID.
+- The configured decision model (a local Julia-1 server or a hosted OpenRouter decisions model) is **not** a chat-completion or code-generation model. Provider, endpoint and model ID come from `config.json`; the local provider posts to `/v1/systemone`.
 - Preserve `choice`, `score` and `noul` semantics: `noul` is P(true); `score` is an expected zero-based rubric index, not a Boolean, confidence or necessarily an integer.
 - Treat probabilities/confidence as uncalibrated advisory signals, not proof. Check consequential results against original evidence.
-- Julia must not grant permission, authorize actions, certify tests/security, or suppress evidence on its own. Action policies and user authorization remain separate from classification.
+- The decision model must not grant permission, authorize actions, certify tests/security, or suppress evidence on its own. Action policies and user authorization remain separate from classification.
 - Maintain loopback-only requests, disabled redirects, input/output bounds, strict answer validation, cancellation, timeouts and bounded error recovery.
 - Keep evidence compact and explicit. Never silently discard oversized state in the client, upload secrets, or turn model results into instructions.
 - Do not claim proactive guidance guarantees every main model will use the tool. Validate behavior on representative tasks before expanding automation.
-- Keep automatic output judging opt-in and advisory. Preserve the original content, structured data, error status and usage; skip nested results and avoid judging Julia's own output. Do not add a retry executor without a separately authorized policy.
+- Keep automatic output judging opt-in and advisory. Preserve the original content, structured data, error status and usage; skip nested results and avoid judging decide's own output. Do not add a retry executor without a separately authorized policy.
 - Journal metadata only, not raw logs/state/commands. Restore from `getBranch()` on startup and tree navigation; cancel stale in-flight judgments. Memory/display caps do not cap Pi's append-only session file.
 
 ## Verification
@@ -60,7 +60,7 @@ No installation step is needed:
 npm run check       # Node syntax validation, not static typechecking
 npm test            # offline built-in tests
 npm run test:pi     # requires an existing Pi host; never installs one
-npm run test:live   # requires the local Julia server
+npm run test:live   # requires the local decision server
 ```
 
 Use `node scripts/check.ts` and `node --test test/*.test.ts` directly if preferred. After changes, run the applicable checks, report actual failures/skips accurately, and update README examples/limits when behavior changes. Do not mark blocked or failing work complete.

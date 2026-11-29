@@ -99,7 +99,7 @@ test("judge is opt-in; controls and master off prevent automatic requests", asyn
 test("automatic rules preserve output contracts and journal metadata without model requests", async () => {
   const original = globalThis.fetch;
   try {
-    globalThis.fetch = async () => { throw new Error("rules must not call Julia"); };
+    globalThis.fetch = async () => { throw new Error("rules must not call the decision model"); };
     const h = harness(true);
     const input = { ...event("AI Core returned HTTP 503 Service Unavailable", { isError: true }), structuredContent: { ok: false }, details: { exitCode: 1 } };
     const patch = await h.handlers.get("tool_result")(input, h.ctx);
@@ -140,7 +140,7 @@ test("automatic model requests send evidence only and add usage rather than repl
   } finally { globalThis.fetch = original; }
 });
 
-test("unavailable Julia gives bounded diagnostics and unknown advice, not an exception or retry", async () => {
+test("unavailable decision model gives bounded diagnostics and unknown advice, not an exception or retry", async () => {
   const original = globalThis.fetch;
   let requests = 0;
   try {

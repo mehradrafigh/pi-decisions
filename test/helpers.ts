@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import juliaExtension from "../src/extension.ts";
+import decisionsExtension from "../src/extension.ts";
 
 export function harness(output = false) {
   const tools = new Map<string, any>();
@@ -25,7 +25,7 @@ export function harness(output = false) {
   const previous = process.env.DECISIONS_OUTPUT_JUDGE;
   try {
     process.env.DECISIONS_OUTPUT_JUDGE = output ? "1" : "0";
-    juliaExtension(api as unknown as ExtensionAPI);
+    decisionsExtension(api as unknown as ExtensionAPI);
   } finally {
     if (previous === undefined) delete process.env.DECISIONS_OUTPUT_JUDGE;
     else process.env.DECISIONS_OUTPUT_JUDGE = previous;
