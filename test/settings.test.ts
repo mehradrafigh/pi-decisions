@@ -25,6 +25,8 @@ test("applies typed settings and round-trips them through config.json", () => {
 });
 
 test("switching provider also selects compatible endpoint and model defaults", () => {
+  const customized = { ...base, model: "custom-model", baseUrl: "http://127.0.0.1:8080/v1" };
+  assert.deepEqual(applySetting(customized, "provider", "local"), customized);
   const local = applySetting(base, "provider", "openrouter");
   assert.deepEqual(local, {
     ...base,

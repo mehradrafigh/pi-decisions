@@ -4,6 +4,7 @@ import { modelVerdict, outputNotice, prepareOutput, type OutputVerdict } from ".
 import { askRecord, outputRecord, parseRecord, recordsFromBranch, summarizeRecord, JOURNAL_CAP, JOURNAL_TYPE, type DecisionRecord } from "./journal.ts";
 import { ON_OFF, PROVIDER_VALUES, TIMEOUT_VALUES, applySetting, configExists, configPath, readConfigFile, saveConfigFile } from "./settings.ts";
 import { withLocalUsage } from "./usage.ts";
+import { renderModalFrame } from "./modal-frame.ts";
 
 // Pi accepts ordinary JSON Schema. No schema builder or runtime dependency is needed.
 const idPattern = "^[a-zA-Z0-9_-]{1,64}$";
@@ -136,15 +137,15 @@ export function resolveOutputJudge(env: NodeJS.ProcessEnv, file: ConfigFile): st
 async function openSettings(
   ctx: ExtensionCommandContext,
   file: () => ConfigFile,
-  save: (next: ConfigFile) => boolean,
+  save: (next: ConfigFile, notify: boolean) => boolean,
 ): Promise<void> {
   if (ctx.mode !== "tui") { ctx.ui.notify("The settings modal needs interactive mode; edit config.json instead.", "warning"); return; }
-  const [{ SettingsList, Input, truncateToWidth, visibleWidth }, { getSettingsListTheme, keyHint }] = await Promise.all([
+  const [tuiTools, { getSettingsListTheme, getSelectListTheme }] = await Promise.all([
     import("@earendil-works/pi-tui"),
     import("@earendil-works/pi-coding-agent"),
   ]);
-  // keyHint() reads the same globally installed manager Pi injects here, so the parameter stays unused.
-  await ctx.ui.custom<void>((tui, theme, _keybindings, close) => {
+  const { SettingsList, SelectList, Input, truncateToWidth, matchesKey } = tuiTools;
+  await ctx.ui.custom<void>((tui, theme, keybindings, close) => {
     // Pi places the hardware cursor only for a component that reports focus, so the submenu input follows ours.
     let focused = false;
     let submenuInput: InstanceType<typeof Input> | undefined;
@@ -157,7 +158,23 @@ async function openSettings(
       input.onEscape = () => { submenuInput = undefined; done(); };
       return input;
     };
-    const hint = `${theme.fg("dim", "←/→ tabs · ")}${keyHint("tui.select.confirm", "change")} · Ctrl-S save · ${keyHint("tui.select.cancel", "cancel")}`;
+    let saveFailed = false;
+    let submittingForSave = false;
+    const attemptSave = () => {
+      // Include text still being edited, without writing twice through autosave.
+      submittingForSave = true;
+      try { if (submenuInput) submenuInput.onSubmit?.(submenuInput.getValue()); }
+      finally { submittingForSave = false; }
+      saveFailed = !save(draft, true);
+      if (!saveFailed) close();
+    };
+    const providerMenu = (current: string, done: (value?: string) => void) => {
+      const picker = new SelectList(PROVIDER_VALUES.map((value) => ({ value, label: value })), 2, getSelectListTheme());
+      picker.setSelectedIndex(PROVIDER_VALUES.indexOf(current));
+      picker.onSelect = (item) => done(item.value);
+      picker.onCancel = () => done();
+      return picker;
+    };
     const secretText = (current: string, done: (value?: string) => void) => {
       const input = new Input({ prompt: "apiKey: " });
       input.focused = focused;
@@ -179,83 +196,67 @@ async function openSettings(
     let draft = { ...file() };
     const items = () => {
       const config = draft;
-      const secret = (_current: string, done: (value?: string) => void) => secretText(config.apiKey ?? "", done);
+      const secret = (_current: string, done: (value?: string) => void) => secretText(draft.apiKey ?? "", done);
       return [
-        { id: "provider", label: "Provider", description: "local = loopback System One server, openrouter = hosted Decisions API", currentValue: config.provider, values: PROVIDER_VALUES },
+        { id: "provider", label: "Provider", description: "Choose local (loopback server) or OpenRouter (hosted Decisions API)", currentValue: config.provider, submenu: providerMenu },
         { id: "baseUrl", label: "Base URL", description: "Endpoint root; must stay loopback /v1 for local or openrouter.ai/api/alpha/decisions", currentValue: config.baseUrl, submenu: text("baseUrl") },
         { id: "model", label: "Model", description: "Model ID sent with every bounded request", currentValue: config.model, submenu: text("model") },
         { id: "apiKey", label: "OpenRouter API key", description: "Required for OpenRouter; stored in config.json with mode 0600", currentValue: config.apiKey ? "configured" : "not set", submenu: secret },
         { id: "timeoutMs", label: "Timeout (ms)", description: "Per-request timeout; 100-120000", currentValue: String(config.timeoutMs ?? 10_000), values: TIMEOUT_VALUES },
         { id: "outputJudge", label: "Automatic output judging", description: "Opt-in advisory triage of bash/codemode failures; never reruns anything", currentValue: config.outputJudge === true ? "on" : "off", values: ON_OFF },
+        { id: "save", label: "Save changes", description: "Validate, write config.json and apply these settings. Ctrl-S also saves.", currentValue: "Enter to save", values: ["Enter to save"] },
       ];
     };
-    let previous: Record<string, string> = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
-    const syncLists = () => {
-      for (const item of items()) for (const list of lists) list.updateValue(item.id, item.currentValue);
-    };
-    const tabDefinitions = [
-      { label: "Connection", ids: ["provider", "baseUrl", "model", "apiKey", "timeoutMs"] },
-      { label: "Behavior", ids: ["outputJudge"] },
-    ];
-    let activeTab = 0;
-    const lists = tabDefinitions.map((tab) => new SettingsList(
-      items().filter((item) => tab.ids.includes(item.id)),
-      Math.min(Math.max(tab.ids.length + 2, 6), 18),
+    const list = new SettingsList(
+      items(),
+      items().length,
       getSettingsListTheme(),
       (id, value) => {
-        // Keep all edits in the modal draft. Ctrl-S is the single commit point, so
-        // Escape really cancels and incomplete OpenRouter setup never emits a warning.
+        if (id === "save") { attemptSave(); return; }
         draft = applySetting(draft, id, value);
-        previous = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
-        syncLists();
+        saveFailed = false;
+        for (const item of items()) list.updateValue(item.id, item.currentValue);
+        // Keep incomplete OpenRouter setup pending; never persist an unusable config.
+        if (!submittingForSave && !(draft.provider === "openrouter" && !draft.apiKey)) {
+          saveFailed = !save(draft, false);
+        }
       },
       () => close(),
       { enableSearch: false },
-    ));
-    const activeList = () => lists[activeTab];
-    const border = (text: string) => theme.fg("borderMuted", text);
-    const tabLine = (width: number) => {
-      const tabs = tabDefinitions.map((tab, index) => index === activeTab
-        ? theme.fg("accent", `[ ${tab.label} ]`)
-        : theme.fg("muted", `  ${tab.label}  `)).join("");
-      return frameLine(tabs, width);
-    };
-    const frameLine = (content: string, width: number) => {
-      const innerWidth = Math.max(0, width - 2);
-      const rendered = truncateToWidth(` ${content}`, innerWidth, "", true);
-      return `${border("│")}${rendered}${" ".repeat(Math.max(0, innerWidth - visibleWidth(rendered)))}${border("│")}`;
-    };
+    );
     return {
       get focused() { return focused; },
       set focused(value: boolean) { focused = value; if (submenuInput) submenuInput.focused = value; },
+      capturesViewportInput: list.capturesViewportInput,
       render(width: number) {
-        const innerWidth = Math.max(1, width - 2);
-        const titleText = " Pi Decisions ";
-        const title = theme.fg("accent", theme.bold(titleText));
-        const top = `${border("╭")}${truncateToWidth(title, innerWidth, "", true)}${border("─".repeat(Math.max(0, innerWidth - titleText.length)))}${border("╮")}`;
-        const bottomHelp = theme.fg("dim", `Config: ${configPath()}`);
-        const lines = [
-          top,
-          frameLine("", width),
-          tabLine(width),
-          frameLine("", width),
-          ...activeList().render(innerWidth).map((line) => frameLine(line, width)),
-          frameLine("", width),
-          frameLine(bottomHelp, width),
-          `${border("╰")}${border("─".repeat(innerWidth))}${border("╯")}`,
+        const contentWidth = Math.max(1, width - 4);
+        const content = [
+          theme.fg("accent", theme.bold("Pi Decisions")),
+          "",
+          ...list.render(contentWidth),
+          "",
+          theme.fg(saveFailed ? "warning" : "dim", saveFailed
+            ? "Not saved. Correct the configuration and choose Save again."
+            : draft.provider === "openrouter" && !draft.apiKey
+              ? "Pending changes: enter an OpenRouter API key to autosave."
+              : "Accepted changes autosave to config.json."),
+          "",
+          theme.fg("border", "─".repeat(contentWidth)),
+          theme.fg("dim", `Config: ${configPath()}`),
         ];
-        return lines.map((line) => truncateToWidth(line, width, "", true));
+        const confirm = keybindings.getKeys("tui.select.confirm").join("/");
+        const cancel = keybindings.getKeys("tui.select.cancel").join("/");
+        return renderModalFrame(width, content, [
+          `↑/↓ navigate · ${confirm}/Space change · Ctrl-S save · ${cancel} close`,
+          `Ctrl-S save · ${cancel} close`,
+          "Ctrl-S save",
+        ], theme, tuiTools);
       },
-      invalidate: () => lists.forEach((list) => list.invalidate()),
+      invalidate: () => list.invalidate(),
       handleInput(data: string) {
-        if (data === "\x13") {
-          if (save(draft)) close();
-          tui.requestRender();
-          return;
-        }
-        if (/^\x1b\[[0-9;]*D$/.test(data)) { activeTab = Math.max(0, activeTab - 1); tui.requestRender(); return; }
-        if (/^\x1b\[[0-9;]*C$/.test(data)) { activeTab = Math.min(lists.length - 1, activeTab + 1); tui.requestRender(); return; }
-        activeList().handleInput(data); tui.requestRender();
+        if (matchesKey(data, "ctrl+s")) attemptSave();
+        else list.handleInput(data);
+        tui.requestRender();
       },
     };
   }, { overlay: true, overlayOptions: { anchor: "center", width: 86, maxHeight: "85%", margin: 1 }, blocked: { kind: "question", message: "Pi Decisions settings" } });
@@ -411,16 +412,18 @@ export default function decisionsExtension(pi: ExtensionAPI) {
     handler: async (args, ctx) => {
       const action = args.trim() || "status";
       if (action === "config") {
-        await openSettings(ctx, () => configFile, (next) => {
+        await openSettings(ctx, () => configFile, (next, notify) => {
           try {
-            saveConfigFile(next);
-            configFile = next;
-            client = new DecisionClient(readConfig(process.env, configFile));
-            const judge = resolveOutputJudge(process.env, configFile);
+            const nextClient = new DecisionClient(readConfig(process.env, next));
+            const judge = resolveOutputJudge(process.env, next);
             if (!["0", "1"].includes(judge)) throw new Error("DECISIONS_OUTPUT_JUDGE must be 0 or 1");
+            saveConfigFile(next, configFilePath);
+            configFile = next;
+            client = nextClient;
             outputEnabled = judge === "1";
             resetOutputScope();
             status(ctx);
+            if (notify) report(ctx, "Decision settings saved to config.json and applied.");
             return true;
           } catch (error) {
             report(ctx, error instanceof Error ? error.message : String(error), true);

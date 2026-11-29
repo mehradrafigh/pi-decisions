@@ -63,7 +63,7 @@ export function applySetting(file: ConfigFile, id: string, value: string): Confi
   switch (id) {
     case "provider": {
       const provider = value === "openrouter" ? "openrouter" : "local";
-      return { ...file, provider, ...PROVIDER_DEFAULTS[provider] };
+      return provider === file.provider ? file : { ...file, provider, ...PROVIDER_DEFAULTS[provider] };
     }
     case "baseUrl": return { ...file, baseUrl: value };
     case "model": return { ...file, model: value };
