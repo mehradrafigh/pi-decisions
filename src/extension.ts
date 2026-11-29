@@ -157,7 +157,7 @@ async function openSettings(
       input.onEscape = () => { submenuInput = undefined; done(); };
       return input;
     };
-    const hint = `${keyHint("tui.select.confirm", "change")} · ${keyHint("tui.select.cancel", "close")}`;
+    const hint = `${keyHint("tui.select.confirm", "change")} · Ctrl-S save · ${keyHint("tui.select.cancel", "cancel")}`;
     const secretText = (current: string, done: (value?: string) => void) => {
       const input = new Input({ prompt: "apiKey: " });
       input.focused = focused;
@@ -251,7 +251,14 @@ async function openSettings(
         return lines.map((line) => truncateToWidth(line, width, "", true));
       },
       invalidate: () => lists.forEach((list) => list.invalidate()),
-      handleInput(data: string) { activeList().handleInput(data); tui.requestRender(); },
+      handleInput(data: string) {
+        if (data === "\x13") {
+          if (save(draft)) close();
+          tui.requestRender();
+          return;
+        }
+        activeList().handleInput(data); tui.requestRender();
+      },
     };
   }, { overlay: true, overlayOptions: { anchor: "center", width: 86, maxHeight: "85%", margin: 1 }, blocked: { kind: "question", message: "Pi Decisions settings" } });
 }
