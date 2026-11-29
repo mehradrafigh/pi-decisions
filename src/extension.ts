@@ -157,7 +157,7 @@ async function openSettings(
       input.onEscape = () => { submenuInput = undefined; done(); };
       return input;
     };
-    const hint = `${keyHint("tui.select.confirm", "change")} · Ctrl-S save · ${keyHint("tui.select.cancel", "cancel")}`;
+    const hint = `${theme.fg("dim", "←/→ tabs · ")}${keyHint("tui.select.confirm", "change")} · Ctrl-S save · ${keyHint("tui.select.cancel", "cancel")}`;
     const secretText = (current: string, done: (value?: string) => void) => {
       const input = new Input({ prompt: "apiKey: " });
       input.focused = focused;
@@ -194,7 +194,8 @@ async function openSettings(
       for (const item of items()) for (const list of lists) list.updateValue(item.id, item.currentValue);
     };
     const tabDefinitions = [
-      { label: "Settings", ids: ["provider", "baseUrl", "model", "apiKey", "timeoutMs", "outputJudge"] },
+      { label: "Connection", ids: ["provider", "baseUrl", "model", "apiKey", "timeoutMs"] },
+      { label: "Behavior", ids: ["outputJudge"] },
     ];
     let activeTab = 0;
     const lists = tabDefinitions.map((tab) => new SettingsList(
@@ -202,30 +203,23 @@ async function openSettings(
       Math.min(Math.max(tab.ids.length + 2, 6), 18),
       getSettingsListTheme(),
       (id, value) => {
-        const next = applySetting(draft, id, value);
-        draft = next;
-        // OpenRouter can be staged in the modal until its required credential is entered;
-        // do not turn an ordinary provider selection into a warning notification.
-        if (next.provider === "openrouter" && !next.apiKey) {
-          previous = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
-          syncLists();
-          return;
-        }
-        if (!save(next)) {
-          // Keep the draft so a provider can be selected before its API key is entered.
-          // The visible setting is restored, but the pending provider remains available
-          // when the user edits the next field.
-          lists[activeTab].updateValue(id, previous[id] ?? value);
-        } else {
-          previous = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
-          syncLists();
-        }
+        // Keep all edits in the modal draft. Ctrl-S is the single commit point, so
+        // Escape really cancels and incomplete OpenRouter setup never emits a warning.
+        draft = applySetting(draft, id, value);
+        previous = Object.fromEntries(items().map((item) => [item.id, item.currentValue]));
+        syncLists();
       },
       () => close(),
       { enableSearch: false },
     ));
     const activeList = () => lists[activeTab];
     const border = (text: string) => theme.fg("borderMuted", text);
+    const tabLine = (width: number) => {
+      const tabs = tabDefinitions.map((tab, index) => index === activeTab
+        ? theme.fg("accent", `[ ${tab.label} ]`)
+        : theme.fg("muted", `  ${tab.label}  `)).join("");
+      return frameLine(tabs, width);
+    };
     const frameLine = (content: string, width: number) => {
       const innerWidth = Math.max(0, width - 2);
       const rendered = truncateToWidth(` ${content}`, innerWidth, "", true);
@@ -243,6 +237,8 @@ async function openSettings(
         const lines = [
           top,
           frameLine("", width),
+          tabLine(width),
+          frameLine("", width),
           ...activeList().render(innerWidth).map((line) => frameLine(line, width)),
           frameLine("", width),
           frameLine(bottomHelp, width),
@@ -257,6 +253,8 @@ async function openSettings(
           tui.requestRender();
           return;
         }
+        if (/^\x1b\[[0-9;]*D$/.test(data)) { activeTab = Math.max(0, activeTab - 1); tui.requestRender(); return; }
+        if (/^\x1b\[[0-9;]*C$/.test(data)) { activeTab = Math.min(lists.length - 1, activeTab + 1); tui.requestRender(); return; }
         activeList().handleInput(data); tui.requestRender();
       },
     };
